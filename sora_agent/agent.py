@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
+from functools import lru_cache
+from pathlib import Path
 from typing import Any, Callable
 
 from .approval import ApprovalGate
@@ -21,6 +23,27 @@ from .runtime import AgentRuntime, RunRequest, wrap_identity
 from .tool_search import FIND_TOOLS_NAME
 from .tools import ToolRegistry, ToolResult
 from .untrusted import UNTRUSTED_POLICY
+
+log = logging.getLogger(__name__)
+
+AGENT_MD_PATH = Path(__file__).with_name("AGENT.md")
+
+
+@lru_cache(maxsize=1)
+def agent_policy() -> str:
+    """Return the AGENT.md framework primer, prefixed for the prompt.
+
+    The asset is small and static, so it is read once.  A missing file is
+    fail-open: the rest of the system prompt still builds and the run
+    continues without the primer.
+    """
+    try:
+        text = AGENT_MD_PATH.read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        log.warning("AGENT.md prompt unavailable: %s", exc)
+        return ""
+    return f"\n\n{text}" if text else ""
+
 
 SYSTEM_PROMPT = (
     "You are a careful enterprise-workflow agent. Use the tools available to "
@@ -51,8 +74,6 @@ MEMORY_POLICY = (
     "or memory may be in another language, include original-language terms and "
     "retry with a translation when the first recall is empty."
 )
-
-log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -215,7 +236,7 @@ class Agent:
 
     def _system_prompt(self) -> str:
         base = self.system_prompt or SYSTEM_PROMPT
-        prompt = base + TOOLS_POLICY + UNTRUSTED_POLICY
+        prompt = base + agent_policy() + TOOLS_POLICY + UNTRUSTED_POLICY
         if self.memory_tool is not None:
             prompt += MEMORY_POLICY
         return prompt

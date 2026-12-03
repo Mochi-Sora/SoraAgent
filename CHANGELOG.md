@@ -6,6 +6,16 @@ Versions before 0.2.0 were development builds: they were not tagged or published
 as GitHub releases, so the 0.1.x entries below are history rather than
 installable tags.
 
+## [0.4.1] - 2026-12-03
+
+### Added
+
+- Every system prompt now includes a small framework primer loaded from
+  `sora_agent/AGENT.md`. It tells the model that `USER.md` is the only home for
+  durable user facts, that long-term memory differs from the short-term
+  verbatim daily store, and that hidden tools are reached through `find_tools`.
+  The primer is cached, fail-open, and shipped in the wheel.
+
 ## [0.4.0] - 2026-11-19
 
 ### Added

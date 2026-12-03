@@ -7,7 +7,7 @@
 <p align="center"><strong>The self-hosted agent runtime that stays small, explicit, and yours.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/Mochi-Sora/SoraAgent/releases"><img src="https://img.shields.io/badge/version-0.4.0-1f6feb" alt="Version 0.4.0"></a>
+  <a href="https://github.com/Mochi-Sora/SoraAgent/releases"><img src="https://img.shields.io/badge/version-0.4.1-1f6feb" alt="Version 0.4.1"></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.9%2B-3776ab" alt="Python 3.9+"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-2ea44f" alt="AGPL-3.0-only"></a>
   <a href="https://github.com/Mochi-Sora/SoraAgent-Benchmarks"><img src="https://img.shields.io/badge/live%20benchmark-86.3%2F100-6f42c1" alt="Live benchmark 86.3/100"></a>
@@ -150,13 +150,13 @@ No model key yet? Choose the offline mock provider in setup and try the full loo
 **macOS / Linux**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.4.0/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.4.1/install.sh | bash
 ```
 
 **Windows (PowerShell)**
 
 ```powershell
-irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.4.0/install.ps1 | iex
+irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.4.1/install.ps1 | iex
 ```
 
 Windows PowerShell 5.1 or newer; installs per-user, no Administrator shell required. The installer needs Python **3.9+** already available and downloads the latest
@@ -192,25 +192,25 @@ Common options:
 
 ```bash
 # Install and start Recommended Setup (everything on)
-curl -fsSL .../v0.4.0/install.sh | bash -s -- --mode recommended
+curl -fsSL .../v0.4.1/install.sh | bash -s -- --mode recommended
 
 # Install and start Advanced Setup (optional subsystems off)
-curl -fsSL .../v0.4.0/install.sh | bash -s -- --mode advanced
+curl -fsSL .../v0.4.1/install.sh | bash -s -- --mode advanced
 
 # Install only; run `sora setup` yourself later
-curl -fsSL .../v0.4.0/install.sh | bash -s -- --no-setup
+curl -fsSL .../v0.4.1/install.sh | bash -s -- --no-setup
 
 # Core package only (no optional extras; no `sora` wizard)
-curl -fsSL .../v0.4.0/install.sh | SORA_EXTRAS=none bash
+curl -fsSL .../v0.4.1/install.sh | SORA_EXTRAS=none bash
 
 # Select a branch or release tag (the v prefix is optional)
-curl -fsSL .../v0.4.0/install.sh | bash -s -- --version main
+curl -fsSL .../v0.4.1/install.sh | bash -s -- --version main
 
 # Install from a local checkout
 ./install.sh --source .
 
 # Uninstall (add --purge to delete ~/.sora_agent data as well)
-curl -fsSL .../v0.4.0/install.sh | bash -s -- --uninstall
+curl -fsSL .../v0.4.1/install.sh | bash -s -- --uninstall
 ```
 
 On Windows, set options through environment variables before `irm ... | iex`
@@ -218,8 +218,8 @@ On Windows, set options through environment variables before `irm ... | iex`
 parameters:
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.4.0/install.ps1))) -Mode recommended
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.4.0/install.ps1))) -Version main -NoSetup
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.4.1/install.ps1))) -Mode recommended
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.4.1/install.ps1))) -Version main -NoSetup
 ```
 
 | Option | Environment variable | Default |
@@ -558,7 +558,13 @@ channel use.
 | `calendar` | on (`default_calendar`) | Calendar store and tools; `False` disables them. |
 | `calendar_db` | `~/.sora_agent/calendar.db` | Calendar database path override. |
 | `delegate` | `True` | Wire a registered `delegate_task` tool to isolated child agents. |
-| `system_prompt` | built-in Sora prompt | Replace the base system prompt; tool/memory policies are still appended. |
+| `system_prompt` | built-in Sora prompt | Replace the base system prompt; the `AGENT.md` primer, tool policy, and memory policy are still appended. |
+
+Every system prompt also gets a small static framework primer loaded from
+`sora_agent/AGENT.md`. It tells the model that `USER.md` is the only home for
+durable user facts, that long-term memory differs from the short-term verbatim
+daily store, and that hidden tools are reached through `find_tools`. The asset
+ships in the wheel; if it is missing, the run continues without the primer.
 
 `memory`, `identity`, `clock`, and `calendar` are resolved at construction and
 fail open: a missing optional dependency, corrupt file, or bad configuration
@@ -1900,6 +1906,7 @@ SoraAgent/
 │   └── _demo_memory.py         # offline memory stand-in used by the examples
 ├── tests/                      # pytest suite (core, CLI, gateway)
 └── sora_agent/
+    ├── AGENT.md                # framework primer injected into every system prompt
     ├── agent.py                # Agent facade + AgentResult
     ├── settings.py             # config schema, presets, secrets, precedence
     ├── runtime_setup.py        # build runtime objects from saved settings
