@@ -558,7 +558,7 @@ channel use.
 | `calendar` | on (`default_calendar`) | Calendar store and tools; `False` disables them. |
 | `calendar_db` | `~/.sora_agent/calendar.db` | Calendar database path override. |
 | `delegate` | `True` | Wire a registered `delegate_task` tool to isolated child agents. |
-| `system_prompt` | built-in Sora prompt | Replace the base system prompt; the `AGENT.md` primer, tool policy, and memory policy are still appended. |
+| `system_prompt` | built-in Sora prompt | Replace the base system prompt; the `AGENT.md` primer and tool policy are still appended, plus the memory policy when memory is enabled. |
 
 Every system prompt also gets a small static framework primer loaded from
 `sora_agent/AGENT.md`. It tells the model that `USER.md` is the only home for
@@ -1979,7 +1979,7 @@ SoraAgent is the engine of [SoraPlatform](https://github.com/Mochi-Sora), an umb
 open-source, independent products built against telemetry and bloat. It powers
 [SoraDesk](https://github.com/Mochi-Sora/SoraDesk), the desktop client;
 [SoraOS](https://github.com/Mochi-Sora/SoraOS) is the Arch-based KDE Plasma desktop
-layer, with an M1 live image built and QEMU-validated;
+layer, with an M2b live image built and QEMU-validated;
 [SoraSkills](https://www.agensi.io/creators/mochi-sora) packages framework-agnostic
 agent skills on Agensi; and the rest of the ten-product roadmap is in development. The
 official site lives at
