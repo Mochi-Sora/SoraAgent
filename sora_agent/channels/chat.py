@@ -10,7 +10,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from ..agent import MEMORY_POLICY, TOOLS_POLICY
+from ..agent import MEMORY_POLICY, TOOLS_POLICY, agent_policy
 from ..approval import ApprovalGate
 from ..calendar import register_calendar_tools, resolve_calendar
 from ..clock import wrap_clock
@@ -559,7 +559,7 @@ class ChatHandler:
             self._history[key] = messages
 
     def _prompt(self) -> str:
-        prompt = self.system_prompt + TOOLS_POLICY + UNTRUSTED_POLICY
+        prompt = self.system_prompt + agent_policy() + TOOLS_POLICY + UNTRUSTED_POLICY
         if self.memory_tool is not None:
             prompt += MEMORY_POLICY
         return prompt

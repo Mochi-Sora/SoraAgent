@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from sora_agent.agent import Agent
+from sora_agent.agent import Agent, agent_policy
 from sora_agent.approval import ApprovalGate
 from sora_agent.clock import strip_clock
 from sora_agent.eval import EvalReport, QualityGate
@@ -505,6 +505,25 @@ def test_agent_without_memory_has_no_recall_requirement_or_prompt() -> None:
     assert "`lookup_order` — callable next step." in result.steps[0].results[0].content
     assert result.action == "lookup_order"
     assert result.stop_reason == "completed"
+
+
+def test_agent_prompt_includes_the_agent_md_framework_primer() -> None:
+    provider = RecordingProvider([ModelTurn(text="Done.")])
+    agent = Agent(
+        provider=provider,
+        registry=order_registry(),
+        memory=False,
+        identity=False,
+    )
+
+    agent.run("Hello.")
+
+    prompt = provider.calls[0][0].content
+    assert agent_policy().strip() in prompt
+    assert "## Agent framework" in prompt
+    assert "USER.md" in prompt
+    assert "short-term verbatim" in prompt
+    assert "`find_tools`" in prompt
 
 
 def test_agent_does_not_wrap_provider_with_forced_recall() -> None:
