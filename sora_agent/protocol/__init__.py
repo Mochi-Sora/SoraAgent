@@ -48,7 +48,13 @@ from .values import (
     tool_summary,
     truncate_text,
 )
-from .version import PROTOCOL_VERSION, SUPPORTED_VERSIONS
+from .version import (
+    LATEST_PROTOCOL_VERSION,
+    PROTOCOL_VERSION,
+    PROTOCOL_VERSION_V1,
+    PROTOCOL_VERSION_V2,
+    SUPPORTED_VERSIONS,
+)
 
 __all__ = [
     "ARGS_PREVIEW_MAX_CHARS",
@@ -70,8 +76,11 @@ __all__ = [
     "ERROR_UNAUTHORIZED",
     "ERROR_UNSUPPORTED",
     "FRAME_MAX_BYTES",
+    "LATEST_PROTOCOL_VERSION",
     "PREVIEW_MAX_CHARS",
     "PROTOCOL_VERSION",
+    "PROTOCOL_VERSION_V1",
+    "PROTOCOL_VERSION_V2",
     "Registry",
     "RequestFrame",
     "SUPPORTED_VERSIONS",

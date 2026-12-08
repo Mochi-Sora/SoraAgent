@@ -1,0 +1,28 @@
+{
+  "v": 2,
+  "id": "h-1",
+  "ok": true,
+  "result": {
+    "server": {
+      "name": "SoraAgent",
+      "version": "0.4.1",
+      "adapter": "sora-desktop",
+      "adapter_version": "0.3.0"
+    },
+    "protocol": 2,
+    "namespaces": ["core"],
+    "capabilities": ["core.hello", "core.ping"],
+    "limits": {
+      "max_frame_bytes": 1048576,
+      "max_upload_bytes": 26214400,
+      "max_inflight": 8,
+      "replay_window": 256,
+      "hello_timeout_ms": 10000
+    },
+    "auth": {
+      "paired": true,
+      "scopes": ["admin", "chat", "memory:read", "observe", "office", "plugins", "sessions:read", "update"]
+    },
+    "resume": {"supported": true, "replay_window": 256}
+  }
+}

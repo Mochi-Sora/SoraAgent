@@ -1,0 +1,6 @@
+{
+  "v": 2,
+  "id": "r-1",
+  "type": "core.resume",
+  "params": {"session_id": "s-1", "last_seq": 4}
+}

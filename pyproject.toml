@@ -27,6 +27,9 @@ files = ["pypdf>=4"]
 # recommended setup; Advanced Setup or `sora update --extras ...` opt in.
 http = ["requests>=2.31"]
 scientific = ["numpy>=1.26"]
+# Optional WebSocket transport for Sora Protocol v2. The protocol core and the
+# stdio/Unix-socket transports remain standard-library only.
+protocol-websocket = ["websockets>=15,<17"]
 dev = [
   "pytest>=7",
   "zstandard>=0.22; python_version < '3.14'",

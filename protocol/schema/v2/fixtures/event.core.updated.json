@@ -1,0 +1,6 @@
+{
+  "v": 2,
+  "type": "core.updated",
+  "event": {"phase": "complete", "message": "framework updated"},
+  "seq": 7
+}

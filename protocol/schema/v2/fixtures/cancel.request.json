@@ -1,0 +1,6 @@
+{
+  "v": 2,
+  "id": "c-1",
+  "type": "core.cancel",
+  "params": {"request_id": "r-42"}
+}

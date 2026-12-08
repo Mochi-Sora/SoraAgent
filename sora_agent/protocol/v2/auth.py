@@ -1,0 +1,196 @@
+"""Scoped device tokens and pairing for Sora Protocol v2.
+
+The store is in-memory by default. Product adapters may supply a persistent
+implementation with the same methods.
+"""
+
+from __future__ import annotations
+
+import secrets
+import time
+from dataclasses import dataclass
+from typing import Callable
+
+from .errors import ERROR_BAD_REQUEST, ERROR_UNAUTHORIZED, ProtocolError
+
+SCOPE_CHAT = "chat"
+SCOPE_SESSIONS_READ = "sessions:read"
+SCOPE_MEMORY_READ = "memory:read"
+SCOPE_OBSERVE = "observe"
+SCOPE_OFFICE = "office"
+SCOPE_PLUGINS = "plugins"
+SCOPE_UPDATE = "update"
+SCOPE_ADMIN = "admin"
+
+ALL_SCOPES = frozenset(
+    {
+        SCOPE_CHAT,
+        SCOPE_SESSIONS_READ,
+        SCOPE_MEMORY_READ,
+        SCOPE_OBSERVE,
+        SCOPE_OFFICE,
+        SCOPE_PLUGINS,
+        SCOPE_UPDATE,
+        SCOPE_ADMIN,
+    }
+)
+DEFAULT_PAIRING_SCOPES = frozenset({SCOPE_CHAT, SCOPE_SESSIONS_READ, SCOPE_MEMORY_READ})
+
+PAIRING_TTL_MS = 5 * 60 * 1000
+
+
+def now_ms() -> int:
+    """Current Unix epoch milliseconds."""
+    return int(time.time() * 1000)
+
+
+@dataclass(frozen=True)
+class DeviceToken:
+    """A scoped device token."""
+
+    token: str
+    device: str
+    scopes: frozenset[str]
+    expires_at: int | None = None
+    revoked: bool = False
+
+
+@dataclass(frozen=True)
+class PairingChallenge:
+    """A pending pairing request."""
+
+    code: str
+    expires_at: int
+    token: str
+    device: str
+    scopes: frozenset[str]
+
+
+def allows(record: DeviceToken | None, required: frozenset[str] | set[str]) -> bool:
+    """True when the token grants every required scope."""
+    if not required:
+        return True
+    if record is None or record.revoked:
+        return False
+    if SCOPE_ADMIN in record.scopes:
+        return True
+    return required <= record.scopes
+
+
+class TokenStore:
+    """In-memory pairing ledger and token store."""
+
+    def __init__(self, now: Callable[[], int] = now_ms) -> None:
+        self._now = now
+        self._tokens: dict[str, DeviceToken] = {}
+        self._pending: dict[str, PairingChallenge] = {}
+
+    def issue(
+        self,
+        device: str,
+        scopes: frozenset[str] | set[str],
+        *,
+        token: str | None = None,
+        ttl_ms: int | None = None,
+    ) -> DeviceToken:
+        value = token or f"dev-{secrets.token_urlsafe(24)}"
+        expires_at = self._now() + ttl_ms if ttl_ms is not None else None
+        record = DeviceToken(
+            token=value,
+            device=device,
+            scopes=frozenset(scopes),
+            expires_at=expires_at,
+        )
+        self._tokens[value] = record
+        return record
+
+    def register(self, record: DeviceToken) -> None:
+        self._tokens[record.token] = record
+
+    def authenticate(self, token: str) -> DeviceToken | None:
+        record = self._tokens.get(token)
+        if record is None or record.revoked:
+            return None
+        if record.expires_at is not None and record.expires_at <= self._now():
+            return None
+        return record
+
+    def revoke(self, token: str) -> bool:
+        record = self._tokens.get(token)
+        if record is None:
+            return False
+        self._tokens[token] = DeviceToken(
+            token=record.token,
+            device=record.device,
+            scopes=record.scopes,
+            expires_at=record.expires_at,
+            revoked=True,
+        )
+        return True
+
+    def request_pairing(
+        self,
+        device: str,
+        scopes: frozenset[str] | set[str] = DEFAULT_PAIRING_SCOPES,
+        *,
+        ttl_ms: int = PAIRING_TTL_MS,
+    ) -> PairingChallenge:
+        code = self._new_code()
+        challenge = PairingChallenge(
+            code=code,
+            expires_at=self._now() + ttl_ms,
+            token=f"dev-{secrets.token_urlsafe(24)}",
+            device=device,
+            scopes=frozenset(scopes),
+        )
+        self._pending[code] = challenge
+        return challenge
+
+    def pending(self, code: str) -> PairingChallenge | None:
+        challenge = self._pending.get(code)
+        if challenge is None:
+            return None
+        if challenge.expires_at <= self._now():
+            self._pending.pop(code, None)
+            return None
+        return challenge
+
+    def approve(self, code: str) -> DeviceToken:
+        challenge = self.pending(code)
+        if challenge is None:
+            raise ProtocolError(ERROR_UNAUTHORIZED, "pairing code is unknown or expired")
+        self._pending.pop(code, None)
+        return self.issue(
+            challenge.device,
+            challenge.scopes,
+            token=challenge.token,
+        )
+
+    def deny(self, code: str) -> bool:
+        return self._pending.pop(code, None) is not None
+
+    def _new_code(self) -> str:
+        while True:
+            code = f"{secrets.randbelow(1_000_000):06d}"
+            if code not in self._pending:
+                return code
+
+
+__all__ = [
+    "ALL_SCOPES",
+    "DEFAULT_PAIRING_SCOPES",
+    "PAIRING_TTL_MS",
+    "SCOPE_ADMIN",
+    "SCOPE_CHAT",
+    "SCOPE_MEMORY_READ",
+    "SCOPE_OBSERVE",
+    "SCOPE_OFFICE",
+    "SCOPE_PLUGINS",
+    "SCOPE_SESSIONS_READ",
+    "SCOPE_UPDATE",
+    "DeviceToken",
+    "PairingChallenge",
+    "TokenStore",
+    "allows",
+    "now_ms",
+]

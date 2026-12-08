@@ -1,0 +1,11 @@
+{
+  "v": 2,
+  "id": "x-1",
+  "ok": false,
+  "error": {
+    "code": "core.unauthorized",
+    "message": "token lacks the required scope",
+    "retryable": false,
+    "details": {"required": ["update"]}
+  }
+}

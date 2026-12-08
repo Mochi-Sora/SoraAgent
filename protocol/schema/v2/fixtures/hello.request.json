@@ -1,0 +1,16 @@
+{
+  "v": 2,
+  "id": "h-1",
+  "type": "core.hello",
+  "params": {
+    "client": {
+      "name": "SoraDesk",
+      "product": "soradesk",
+      "version": "0.3.0",
+      "platform": "macos"
+    },
+    "protocol": {"min": 2, "max": 2},
+    "capabilities": ["core.hello", "core.ping", "chat.send"],
+    "auth": {"token": null}
+  }
+}

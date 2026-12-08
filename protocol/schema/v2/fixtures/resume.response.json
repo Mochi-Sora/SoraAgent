@@ -1,0 +1,6 @@
+{
+  "v": 2,
+  "id": "r-1",
+  "ok": true,
+  "result": {"replayed": 2, "last_seq": 6, "truncated": false}
+}

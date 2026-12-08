@@ -1,0 +1,194 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sora.dev/protocol/v2/core.json",
+  "title": "Sora Protocol v2 core namespace",
+  "$defs": {
+    "ClientInfo": {
+      "type": "object",
+      "required": ["name", "product", "version"],
+      "properties": {
+        "name": {"type": "string"},
+        "product": {"type": "string"},
+        "version": {"type": "string"},
+        "platform": {"type": "string"}
+      },
+      "additionalProperties": true
+    },
+    "ProtocolRange": {
+      "type": "object",
+      "required": ["min", "max"],
+      "properties": {
+        "min": {"type": "integer"},
+        "max": {"type": "integer"}
+      },
+      "additionalProperties": true
+    },
+    "AuthRequest": {
+      "type": "object",
+      "properties": {
+        "token": {"type": ["string", "null"]}
+      },
+      "additionalProperties": true
+    },
+    "HelloParams": {
+      "type": "object",
+      "required": ["client", "protocol"],
+      "properties": {
+        "client": {"$ref": "#/$defs/ClientInfo"},
+        "protocol": {"$ref": "#/$defs/ProtocolRange"},
+        "capabilities": {"type": "array", "items": {"type": "string"}},
+        "auth": {"$ref": "#/$defs/AuthRequest"}
+      },
+      "additionalProperties": true
+    },
+    "ServerInfo": {
+      "type": "object",
+      "required": ["name", "version"],
+      "properties": {
+        "name": {"type": "string"},
+        "version": {"type": "string"},
+        "adapter": {"type": "string"},
+        "adapter_version": {"type": "string"}
+      },
+      "additionalProperties": true
+    },
+    "Limits": {
+      "type": "object",
+      "required": ["max_frame_bytes", "max_upload_bytes", "max_inflight"],
+      "properties": {
+        "max_frame_bytes": {"type": "integer"},
+        "max_upload_bytes": {"type": "integer"},
+        "max_fetch_bytes": {"type": "integer"},
+        "max_inflight": {"type": "integer"},
+        "replay_window": {"type": "integer"},
+        "hello_timeout_ms": {"type": "integer"}
+      },
+      "additionalProperties": true
+    },
+    "PairingInfo": {
+      "type": "object",
+      "required": ["code", "expires_at"],
+      "properties": {
+        "code": {"type": "string"},
+        "expires_at": {"type": "integer"}
+      },
+      "additionalProperties": true
+    },
+    "AuthInfo": {
+      "type": "object",
+      "required": ["paired", "scopes"],
+      "properties": {
+        "paired": {"type": "boolean"},
+        "scopes": {"type": "array", "items": {"type": "string"}},
+        "expires_at": {"type": "integer"},
+        "pairing": {"$ref": "#/$defs/PairingInfo"},
+        "reason": {"type": "string"}
+      },
+      "additionalProperties": true
+    },
+    "ResumeInfo": {
+      "type": "object",
+      "required": ["supported", "replay_window"],
+      "properties": {
+        "supported": {"type": "boolean"},
+        "replay_window": {"type": "integer"}
+      },
+      "additionalProperties": true
+    },
+    "HelloResult": {
+      "type": "object",
+      "required": ["server", "protocol", "namespaces", "capabilities", "limits", "auth", "resume"],
+      "properties": {
+        "server": {"$ref": "#/$defs/ServerInfo"},
+        "protocol": {"type": "integer"},
+        "namespaces": {"type": "array", "items": {"type": "string"}},
+        "capabilities": {"type": "array", "items": {"type": "string"}},
+        "limits": {"$ref": "#/$defs/Limits"},
+        "auth": {"$ref": "#/$defs/AuthInfo"},
+        "resume": {"$ref": "#/$defs/ResumeInfo"}
+      },
+      "additionalProperties": true
+    },
+    "PingParams": {
+      "type": "object",
+      "properties": {"ts": {"type": "integer"}},
+      "additionalProperties": true
+    },
+    "PingResult": {
+      "type": "object",
+      "required": ["ts", "server_time"],
+      "properties": {
+        "ts": {"type": "integer"},
+        "server_time": {"type": "integer"}
+      },
+      "additionalProperties": true
+    },
+    "CancelParams": {
+      "type": "object",
+      "properties": {
+        "request_id": {"type": "string"},
+        "turn_id": {"type": "string"}
+      },
+      "additionalProperties": true
+    },
+    "CancelResult": {
+      "type": "object",
+      "required": ["cancelled"],
+      "properties": {"cancelled": {"type": "boolean"}},
+      "additionalProperties": true
+    },
+    "ResumeParams": {
+      "type": "object",
+      "required": ["session_id"],
+      "properties": {
+        "session_id": {"type": "string"},
+        "last_seq": {"type": "integer"}
+      },
+      "additionalProperties": true
+    },
+    "ResumeResult": {
+      "type": "object",
+      "required": ["replayed", "last_seq", "truncated"],
+      "properties": {
+        "replayed": {"type": "integer"},
+        "last_seq": {"type": "integer"},
+        "truncated": {"type": "boolean"}
+      },
+      "additionalProperties": true
+    },
+    "UpdateParams": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true
+    },
+    "UpdateResult": {
+      "type": "object",
+      "required": ["started", "restart"],
+      "properties": {
+        "started": {"type": "boolean"},
+        "restart": {"type": "boolean"}
+      },
+      "additionalProperties": true
+    },
+    "PairingApprovedEvent": {
+      "type": "object",
+      "required": ["device_token"],
+      "properties": {"device_token": {"type": "string"}},
+      "additionalProperties": true
+    },
+    "PairingDeniedEvent": {
+      "type": "object",
+      "properties": {"reason": {"type": "string"}},
+      "additionalProperties": true
+    },
+    "CoreUpdatedEvent": {
+      "type": "object",
+      "required": ["phase"],
+      "properties": {
+        "phase": {"type": "string"},
+        "message": {"type": "string"}
+      },
+      "additionalProperties": true
+    }
+  }
+}

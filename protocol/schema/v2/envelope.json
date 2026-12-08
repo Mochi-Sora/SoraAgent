@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sora.dev/protocol/v2/envelope.json",
+  "title": "Sora Protocol v2 envelope",
+  "$defs": {
+    "JsonObject": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "RequestFrame": {
+      "type": "object",
+      "required": ["v", "id", "type"],
+      "properties": {
+        "v": {"type": "integer", "const": 2},
+        "id": {"type": ["string", "integer"]},
+        "type": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$"
+        },
+        "params": {"$ref": "#/$defs/JsonObject"}
+      },
+      "additionalProperties": true
+    },
+    "ErrorInfo": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {
+        "code": {"type": "string"},
+        "message": {"type": "string"},
+        "retryable": {"type": "boolean"},
+        "details": {"$ref": "#/$defs/JsonObject"}
+      },
+      "additionalProperties": true
+    },
+    "SuccessFrame": {
+      "type": "object",
+      "required": ["v", "id", "ok"],
+      "properties": {
+        "v": {"type": "integer", "const": 2},
+        "id": {"type": ["string", "integer"]},
+        "ok": {"type": "boolean", "const": true},
+        "result": {"$ref": "#/$defs/JsonObject"}
+      },
+      "additionalProperties": true
+    },
+    "ErrorFrame": {
+      "type": "object",
+      "required": ["v", "id", "ok", "error"],
+      "properties": {
+        "v": {"type": "integer", "const": 2},
+        "id": {"type": ["string", "integer"]},
+        "ok": {"type": "boolean", "const": false},
+        "error": {"$ref": "#/$defs/ErrorInfo"}
+      },
+      "additionalProperties": true
+    },
+    "EventFrame": {
+      "type": "object",
+      "required": ["v", "type", "event"],
+      "properties": {
+        "v": {"type": "integer", "const": 2},
+        "type": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$"
+        },
+        "event": {"$ref": "#/$defs/JsonObject"},
+        "seq": {"type": "integer", "minimum": 1}
+      },
+      "additionalProperties": true
+    }
+  }
+}
