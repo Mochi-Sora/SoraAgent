@@ -1979,7 +1979,7 @@ SoraAgent is the engine of [SoraPlatform](https://github.com/Mochi-Sora), an umb
 open-source, independent products built against telemetry and bloat. It powers
 [SoraDesk](https://github.com/Mochi-Sora/SoraDesk), the desktop client;
 [SoraOS](https://github.com/Mochi-Sora/SoraOS) is the Arch-based KDE Plasma desktop
-layer, with an M2b live image built and QEMU-validated;
+layer, with an M3 Calamares installer and a bootable installed system, QEMU-validated;
 [SoraSkills](https://www.agensi.io/creators/mochi-sora) packages framework-agnostic
 agent skills on Agensi; and the rest of the ten-product roadmap is in development. The
 official site lives at
