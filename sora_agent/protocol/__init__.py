@@ -1,0 +1,91 @@
+"""Sora protocol core.
+
+Phase 1 contains the dependency-free v1 framing, parsing, errors, value
+helpers, and the handler registry. Phase 2 adds the v2 envelope, transports,
+capabilities, and schema-backed validation.
+"""
+
+from __future__ import annotations
+
+from .auth import TRUSTED_LOOPBACK_DEVICE
+from .errors import (
+    CLOSE_HELLO_TIMEOUT,
+    CLOSE_PROTOCOL_ERROR,
+    CLOSE_UNAUTHORIZED,
+    ERROR_BAD_REQUEST,
+    ERROR_BUSY,
+    ERROR_INTERNAL,
+    ERROR_MEDIA_GONE,
+    ERROR_NO_APPROVAL,
+    ERROR_NO_ATTACHMENT,
+    ERROR_NO_SESSION,
+    ERROR_NO_TURN,
+    ERROR_NOT_PAIRED,
+    ERROR_PROTOCOL_MISMATCH,
+    ERROR_RATE_LIMITED,
+    ERROR_TOO_LARGE,
+    ERROR_UNAUTHORIZED,
+    ERROR_UNSUPPORTED,
+)
+from .frames import (
+    FRAME_MAX_BYTES,
+    RequestFrame,
+    encode_frame,
+    error_response,
+    event_frame,
+    ok_response,
+    parse_request,
+)
+from .registry import Registry
+from .values import (
+    ARGS_PREVIEW_MAX_CHARS,
+    PREVIEW_MAX_CHARS,
+    clamp_int,
+    diff_preview,
+    epoch_ms,
+    optional_text,
+    preview_text,
+    tool_summary,
+    truncate_text,
+)
+from .version import PROTOCOL_VERSION, SUPPORTED_VERSIONS
+
+__all__ = [
+    "ARGS_PREVIEW_MAX_CHARS",
+    "CLOSE_HELLO_TIMEOUT",
+    "CLOSE_PROTOCOL_ERROR",
+    "CLOSE_UNAUTHORIZED",
+    "ERROR_BAD_REQUEST",
+    "ERROR_BUSY",
+    "ERROR_INTERNAL",
+    "ERROR_MEDIA_GONE",
+    "ERROR_NO_APPROVAL",
+    "ERROR_NO_ATTACHMENT",
+    "ERROR_NO_SESSION",
+    "ERROR_NO_TURN",
+    "ERROR_NOT_PAIRED",
+    "ERROR_PROTOCOL_MISMATCH",
+    "ERROR_RATE_LIMITED",
+    "ERROR_TOO_LARGE",
+    "ERROR_UNAUTHORIZED",
+    "ERROR_UNSUPPORTED",
+    "FRAME_MAX_BYTES",
+    "PREVIEW_MAX_CHARS",
+    "PROTOCOL_VERSION",
+    "Registry",
+    "RequestFrame",
+    "SUPPORTED_VERSIONS",
+    "TRUSTED_LOOPBACK_DEVICE",
+    "clamp_int",
+    "diff_preview",
+    "encode_frame",
+    "epoch_ms",
+    "error_response",
+    "event_frame",
+    "ok_response",
+    "optional_text",
+    "parse_request",
+    "preview_text",
+    "tool_summary",
+    "truncate_text",
+]
