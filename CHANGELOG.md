@@ -6,6 +6,28 @@ Versions before 0.2.0 were development builds: they were not tagged or published
 as GitHub releases, so the 0.1.x entries below are history rather than
 installable tags.
 
+## [0.4.2] - 2026-12-09
+
+### Added
+
+- Sora Protocol v2 core under `sora_agent.protocol.v2`: a dotted envelope with
+  `params` and `seq`, a transport-agnostic `ProtocolServer`, capability and
+  version negotiation, scoped device tokens and pairing, bounded event replay,
+  and the `core.hello`, `core.ping`, `core.cancel`, `core.resume`, and
+  `core.update` handlers.
+- WebSocket, stdio, and Unix-domain socket transports over one dispatcher.
+  WebSocket support is an optional extra (`sora-agent[protocol-websocket]`); the
+  core and the local transports remain standard-library only.
+- JSON Schemas, golden fixtures, and generated TypeScript, Rust, and Python
+  types for the v2 core, plus cross-language conformance checks.
+
+### Changed
+
+- The SoraDesk bridge now imports the protocol core from `sora_agent.protocol`;
+  `bridge/sora_desktop/protocol.py` remains a compatibility shim.
+- v1 remains frozen and supported. v2 is available for adapters while product
+  migration continues.
+
 ## [0.4.1] - 2026-12-03
 
 ### Added

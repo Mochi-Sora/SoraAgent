@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -19,16 +20,15 @@ from sora_agent.protocol.v2 import (
     ERROR_BAD_REQUEST,
     ERROR_UNAUTHORIZED,
     PROTOCOL_VERSION,
+    SCOPE_ADMIN,
+    SCOPE_CHAT,
+    SCOPE_OBSERVE,
+    SCOPE_UPDATE,
     EventFrame,
     ProtocolError,
     ProtocolServer,
     RequestFrame,
     ResponseFrame,
-    SCOPE_ADMIN,
-    SCOPE_CHAT,
-    SCOPE_OBSERVE,
-    SCOPE_UPDATE,
-    ServerInfo,
     TokenStore,
     allows,
     encode_frame,
@@ -76,7 +76,7 @@ def _server(**kwargs: object) -> ProtocolServer:
     return ProtocolServer(**kwargs)  # type: ignore[arg-type]
 
 
-def _response(frames: list[dict[str, object]]) -> ResponseFrame:
+def _response(frames: list[dict[str, Any]]) -> ResponseFrame:
     for frame in frames:
         if "ok" in frame:
             parsed = parse_response(encode_frame(frame))
@@ -437,7 +437,7 @@ def test_unix_transport() -> None:
     with tempfile.TemporaryDirectory(prefix="sora-v2-", dir="/tmp") as tmp:
         socket_path = os.path.join(tmp, "s.sock")
 
-        async def run() -> list[dict[str, object]]:
+        async def run() -> list[dict[str, Any]]:
             server = _server()
             task = asyncio.create_task(serve_unix(server, socket_path, loopback=True))
             try:
@@ -475,7 +475,7 @@ def test_websocket_transport() -> None:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
 
-    async def run() -> list[dict[str, object]]:
+    async def run() -> list[dict[str, Any]]:
         server = _server()
         task = asyncio.create_task(serve_websocket(server, "127.0.0.1", port))
         try:

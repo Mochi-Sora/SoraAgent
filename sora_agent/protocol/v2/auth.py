@@ -11,7 +11,7 @@ import time
 from dataclasses import dataclass
 from typing import Callable
 
-from .errors import ERROR_BAD_REQUEST, ERROR_UNAUTHORIZED, ProtocolError
+from .errors import ERROR_UNAUTHORIZED, ProtocolError
 
 SCOPE_CHAT = "chat"
 SCOPE_SESSIONS_READ = "sessions:read"

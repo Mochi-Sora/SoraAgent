@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-import sora_agent.protocol as protocol
+from sora_agent import protocol
 from sora_agent.protocol import (
     CLOSE_HELLO_TIMEOUT,
     CLOSE_PROTOCOL_ERROR,

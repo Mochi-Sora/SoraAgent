@@ -255,25 +255,30 @@ def render_py(defs: dict[str, dict[str, Any]]) -> str:
     lines = [
         f"# {HEADER}",
         "",
+        "from __future__ import annotations",
+        "",
         "from typing import Any, TypedDict",
         "",
     ]
     for name, spec in defs.items():
+        if isinstance(spec.get("properties"), dict):
+            continue
+        lines.append(f"{name} = {_py_type(spec)}")
+        lines.append("")
+    for name, spec in defs.items():
         props = spec.get("properties")
-        if isinstance(props, dict):
-            required = sorted(spec.get("required", []))
-            lines.append(f"class {name}(TypedDict, total=False):")
-            if required:
-                lines.append(f"    # required: {', '.join(required)}")
-            if props:
-                for prop, prop_spec in props.items():
-                    lines.append(f"    {prop}: {_py_type(prop_spec)}")
-            else:
-                lines.append("    pass")
-            lines.append("")
+        if not isinstance(props, dict):
+            continue
+        required = sorted(spec.get("required", []))
+        lines.append(f"class {name}(TypedDict, total=False):")
+        if required:
+            lines.append(f"    # required: {', '.join(required)}")
+        if props:
+            for prop, prop_spec in props.items():
+                lines.append(f"    {prop}: {_py_type(prop_spec)}")
         else:
-            lines.append(f"{name} = {_py_type(spec)}")
-            lines.append("")
+            lines.append("    pass")
+        lines.append("")
     return "\n".join(lines).rstrip() + "\n"
 
 

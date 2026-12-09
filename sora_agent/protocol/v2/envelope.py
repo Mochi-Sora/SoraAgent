@@ -10,7 +10,7 @@ import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import Any, Union, cast
 
 from ..version import PROTOCOL_VERSION_V2
 from .errors import ERROR_BAD_REQUEST, ERROR_PROTOCOL_MISMATCH, ProtocolError
@@ -55,7 +55,7 @@ class EventFrame:
     body: dict[str, Any]
 
 
-Frame = RequestFrame | ResponseFrame | EventFrame
+Frame = Union[RequestFrame, ResponseFrame, EventFrame]
 
 
 def _loads(text: str) -> dict[str, Any]:
@@ -251,10 +251,10 @@ def encode_frame(frame: Mapping[str, Any]) -> str:
 
 
 __all__ = [
-    "EventFrame",
     "FRAME_MAX_BYTES",
-    "Frame",
     "PROTOCOL_VERSION",
+    "EventFrame",
+    "Frame",
     "RequestFrame",
     "ResponseFrame",
     "encode_frame",

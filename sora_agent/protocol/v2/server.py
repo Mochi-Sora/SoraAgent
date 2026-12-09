@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from ... import __version__ as SORA_AGENT_VERSION
 from ..registry import Registry
 from .auth import (
     ALL_SCOPES,
@@ -83,7 +84,7 @@ class ServerInfo:
     """Identity reported by ``core.hello``."""
 
     name: str = "SoraAgent"
-    version: str = "0.4.1"
+    version: str = SORA_AGENT_VERSION
     adapter: str | None = None
     adapter_version: str | None = None
 
