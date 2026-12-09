@@ -1976,7 +1976,9 @@ Notes for contributors:
 ## SoraPlatform
 
 SoraAgent is the engine of [SoraPlatform](https://github.com/Mochi-Sora), an umbrella of
-open-source, independent products built against telemetry and bloat. It powers
+open-source, independent products built against telemetry and bloat. It ships the
+**Sora Protocol v2 core**, the unified contract for SoraDesk and future Sora
+products, and powers
 [SoraDesk](https://github.com/Mochi-Sora/SoraDesk), the desktop client;
 [SoraOS](https://github.com/Mochi-Sora/SoraOS) is the Arch-based KDE Plasma desktop
 layer, with an M3 Calamares installer and a bootable installed system, QEMU-validated;
