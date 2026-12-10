@@ -1,8 +1,4 @@
-"""A small request/event registry shared by product adapters.
-
-Phase 1 scaffolds the registry so the v2 server can dispatch through it. The
-v1 bridge keeps its existing dispatch until the v2 core lands.
-"""
+"""A small request/event registry shared by protocol adapters."""
 
 from __future__ import annotations
 

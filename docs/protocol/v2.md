@@ -9,10 +9,10 @@
 | Supersedes | SoraDesk ⇄ SoraAgent bridge protocol v1 (frozen) |
 | Related | [v1-to-v2.md](./v1-to-v2.md) (migration guide) |
 
-> Published with SoraAgent 0.4.3. SoraDesk defaults to v2 and SoraAvatar uses
-> its `events.subscribe` surface. Items marked **Open item** are non-normative
-> details (mostly payload schemas) that may evolve additively without a major
-> version change.
+> Published with SoraAgent 0.4.3; v1 was removed in 0.4.4 and SoraDesk now speaks
+> v2 only. SoraAvatar uses the `events.subscribe` surface. Items marked **Open
+> item** are non-normative details (mostly payload schemas) that may evolve
+> additively without a major version change.
 
 ---
 
@@ -171,7 +171,7 @@ Result:
   "id": "h-1",
   "ok": true,
   "result": {
-    "server": {"name": "SoraAgent", "version": "0.5.0", "adapter": "sora-desktop", "adapter_version": "0.3.0"},
+    "server": {"name": "SoraAgent", "version": "0.4.4", "adapter": "sora-desktop", "adapter_version": "0.3.0"},
     "protocol": 2,
     "namespaces": ["core", "chat", "sessions", "memory", "calendar", "media", "specialists", "events"],
     "capabilities": ["chat.streaming", "specialists", "core.update"],
@@ -537,26 +537,24 @@ Rules:
 
 - Deprecations are announced in `core.hello` and the change log.
 - A deprecated method remains for at least one minor release cycle.
-- v1 is translated by the shim and is not modified.
+- v1 was removed in SoraAgent 0.4.4; no v1 translation remains in the server.
 
 ### Compatibility timeline
 
 | SoraAgent version | v1 | v2 |
 |---|---|---|
 | ≤ 0.4.2 | Supported | Core available |
-| 0.4.3 | Deprecated (removed in 0.5.0) | Default |
-| 0.5.0 | Removed | Default |
+| 0.4.3 | Deprecated | Default |
+| 0.4.4+ | Removed | Only supported protocol |
 
 ---
 
-## 25. Compatibility with v1
+## 25. History of v1
 
-- v1 clients continue to connect through a server-side shim.
-- The shim translates v1 frames to v2 handlers and back.
-- The shim is removed after the deprecation window.
-- The v1 contract remains available in git history and in the migration document.
+- v1 was deprecated in SoraAgent 0.4.3 and removed in 0.4.4.
+- The v1 contract remains available in git history and in the migration guide.
 
-See [protocol-v1-to-v2-mapping.md](./protocol-v1-to-v2-mapping.md).
+See [v1-to-v2.md](./v1-to-v2.md).
 
 ---
 
@@ -594,4 +592,5 @@ See [protocol-v1-to-v2-mapping.md](./protocol-v1-to-v2-mapping.md).
 |---|---|
 | 2026-12-08 | Phase 0 draft skeleton created |
 | 2026-12-09 | Phase 2 core released in SoraAgent 0.4.2; open items updated |
-| 2026-12-10 | Published 2.0.0 with SoraAgent 0.4.3; v2 is the SoraDesk default; v1 deprecated for removal in 0.5.0 |
+| 2026-12-10 | Published 2.0.0 with SoraAgent 0.4.3; v2 is the SoraDesk default; v1 deprecated |
+| 2026-12-10 | v1 removed in SoraAgent 0.4.4; v2 is the only supported protocol |

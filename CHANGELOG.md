@@ -6,6 +6,23 @@ Versions before 0.2.0 were development builds: they were not tagged or published
 as GitHub releases, so the 0.1.x entries below are history rather than
 installable tags.
 
+## [0.4.4] - 2026-12-10
+
+### Removed
+
+- The v1 bridge protocol. `sora_agent.protocol` no longer ships the v1 frame
+  builder/parser, error constants, or loopback auth helpers; the shared
+  registry, value helpers, and version constants remain. `PROTOCOL_VERSION` is
+  now `2`, and `SUPPORTED_VERSIONS` contains only v2.
+- SoraDesk's v1 wire path and the v1-only bridge observer. SoraDesk 0.3.0 speaks
+  Sora Protocol v2 only, and the bridge no longer accepts v1 frames.
+- The v1 reference mock gateway and its 69-check conformance suite.
+
+Sora Protocol v2 remains published at
+[`docs/protocol/v2.md`](docs/protocol/v2.md). The
+[`v1-to-v2.md`](docs/protocol/v1-to-v2.md) guide is kept for historical
+migrations.
+
 ## [0.4.3] - 2026-12-10
 
 Sora Protocol v2 is now the published contract. SoraDesk defaults to it, and the

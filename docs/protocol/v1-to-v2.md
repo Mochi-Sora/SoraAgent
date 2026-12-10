@@ -3,7 +3,8 @@
 | Field | Value |
 |---|---|
 | Status | Published — migration guide for v2.0.0 |
-| Source | Frozen v1 contract (`SoraDesk/docs/protocol.md`) |
+| Source | Frozen v1 contract (removed in SoraAgent 0.4.4; preserved in git history) |
+| v1 status | Removed in SoraAgent 0.4.4 after the 0.4.3 deprecation window |
 | Target | Sora Protocol v2 (2.0.0) |
 | Principle | Clean break with a translation shim, not a v1 superset |
 | Spec | [v2.md](./v2.md) |
@@ -237,6 +238,7 @@ The shim does not add v2 features to v1 clients, and it is removed in Phase 6.
 - [x] Every v1 event has a v2 mapping.
 - [x] Every v1 error code has a v2 mapping.
 - [x] Close codes are preserved.
-- [ ] The shim passes the v1 smoke suite unchanged.
-- [ ] A v2 client and a v1 client can connect to the same bridge.
-- [ ] v1 deprecation is announced in SoraAgent 0.4.3.
+- [x] The shim passed the v1 smoke suite unchanged while it existed.
+- [x] A v2 client and a v1 client could connect to the same bridge during the deprecation window.
+- [x] v1 deprecation was announced in SoraAgent 0.4.3.
+- [x] The v1 shim was removed in SoraAgent 0.4.4.
