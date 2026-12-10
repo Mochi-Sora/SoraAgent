@@ -232,9 +232,19 @@ def error_response_from(request_id: str, error: ProtocolError) -> dict[str, Any]
 
 
 def event_frame(
-    event_type: str, event: Mapping[str, Any], seq: int | None = None
+    event_type: str,
+    event: Mapping[str, Any],
+    seq: int | None = None,
+    *,
+    topic: str | None = None,
+    event_seq: int | None = None,
 ) -> dict[str, Any]:
-    """Build an event frame."""
+    """Build an event frame.
+
+    ``topic`` and ``event_seq`` are set on events fanned out through
+    ``events.subscribe``. The session ``seq`` stays the per-connection resume
+    marker; ``event_seq`` is the server-wide subscription sequence.
+    """
     frame: dict[str, Any] = {
         "v": PROTOCOL_VERSION,
         "type": event_type,
@@ -242,6 +252,10 @@ def event_frame(
     }
     if seq is not None:
         frame["seq"] = seq
+    if topic is not None:
+        frame["topic"] = topic
+    if event_seq is not None:
+        frame["event_seq"] = event_seq
     return frame
 
 

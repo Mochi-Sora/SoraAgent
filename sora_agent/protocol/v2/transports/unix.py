@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+from typing import Any
 
 from ..envelope import encode_frame
 from ..server import ProtocolServer
@@ -24,16 +25,31 @@ async def serve_unix(
         reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
         session = server.new_session(remote=path, loopback=loopback)
+
+        async def send_frames(frames: list[dict[str, Any]]) -> None:
+            async with session.flush_lock:
+                for frame in frames:
+                    writer.write((encode_frame(frame) + "\n").encode("utf-8"))
+                await writer.drain()
+
+        async def pump() -> None:
+            while True:
+                await session.wakeup.wait()
+                session.wakeup.clear()
+                await send_frames(session.drain())
+
+        pump_task = asyncio.create_task(pump())
         try:
             while session.close_code is None:
                 line = await reader.readline()
                 if not line:
                     break
                 frames = await server.process(session, line.decode("utf-8"))
-                for frame in frames:
-                    writer.write((encode_frame(frame) + "\n").encode("utf-8"))
-                await writer.drain()
+                await send_frames(frames)
         finally:
+            pump_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await pump_task
             server.close_session(session)
             writer.close()
             with contextlib.suppress(Exception):

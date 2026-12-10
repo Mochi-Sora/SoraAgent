@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sora.dev/protocol/v2/plugins.json",
+  "title": "Sora Protocol v2 plugins namespace",
+  "$defs": {
+    "PluginTransportSpec": {
+      "type": "object",
+      "required": ["kind"],
+      "properties": {
+        "kind": {"type": "string"},
+        "path": {"type": "string"}
+      },
+      "additionalProperties": true
+    },
+    "PluginManifest": {
+      "type": "object",
+      "required": [
+        "manifest_version",
+        "plugin",
+        "namespace",
+        "protocol",
+        "transport",
+        "methods",
+        "events",
+        "scopes"
+      ],
+      "properties": {
+        "manifest_version": {"type": "integer", "const": 1},
+        "plugin": {"type": "string"},
+        "namespace": {"type": "string"},
+        "version": {"type": "string"},
+        "protocol": {"$ref": "#/$defs/ProtocolRange"},
+        "transport": {"$ref": "#/$defs/PluginTransportSpec"},
+        "methods": {"type": "array", "items": {"type": "string"}},
+        "events": {"type": "array", "items": {"type": "string"}},
+        "scopes": {"type": "array", "items": {"type": "string"}},
+        "signature": {"type": "string"}
+      },
+      "additionalProperties": true
+    },
+    "PluginInfo": {
+      "type": "object",
+      "required": ["plugin", "namespace", "enabled"],
+      "properties": {
+        "plugin": {"type": "string"},
+        "namespace": {"type": "string"},
+        "version": {"type": ["string", "null"]},
+        "enabled": {"type": "boolean"},
+        "transport": {"type": ["string", "null"]},
+        "scopes": {"type": "array", "items": {"type": "string"}},
+        "methods": {"type": "array", "items": {"type": "string"}},
+        "events": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": true
+    },
+    "PluginListResult": {
+      "type": "object",
+      "required": ["plugins"],
+      "properties": {
+        "plugins": {"type": "array", "items": {"$ref": "#/$defs/PluginInfo"}}
+      },
+      "additionalProperties": true
+    },
+    "PluginHealthInfo": {
+      "type": "object",
+      "required": ["plugin", "namespace", "enabled", "signed", "healthy"],
+      "properties": {
+        "plugin": {"type": "string"},
+        "namespace": {"type": "string"},
+        "version": {"type": ["string", "null"]},
+        "enabled": {"type": "boolean"},
+        "signed": {"type": "boolean"},
+        "healthy": {"type": "boolean"},
+        "transport": {"type": ["string", "null"]}
+      },
+      "additionalProperties": true
+    },
+    "PluginHealthResult": {
+      "type": "object",
+      "required": ["plugins"],
+      "properties": {
+        "plugins": {"type": "array", "items": {"$ref": "#/$defs/PluginHealthInfo"}}
+      },
+      "additionalProperties": true
+    },
+    "PluginEnableParams": {
+      "type": "object",
+      "required": ["plugin"],
+      "properties": {"plugin": {"type": "string"}},
+      "additionalProperties": true
+    },
+    "PluginEnableResult": {
+      "type": "object",
+      "required": ["plugin", "enabled", "namespace"],
+      "properties": {
+        "plugin": {"type": "string"},
+        "enabled": {"type": "boolean"},
+        "namespace": {"type": "string"}
+      },
+      "additionalProperties": true
+    },
+    "PluginDisableParams": {
+      "type": "object",
+      "required": ["plugin"],
+      "properties": {"plugin": {"type": "string"}},
+      "additionalProperties": true
+    },
+    "PluginDisableResult": {
+      "type": "object",
+      "required": ["plugin", "enabled"],
+      "properties": {
+        "plugin": {"type": "string"},
+        "enabled": {"type": "boolean"}
+      },
+      "additionalProperties": true
+    }
+  }
+}

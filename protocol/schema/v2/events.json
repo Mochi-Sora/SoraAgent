@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sora.dev/protocol/v2/events.json",
+  "title": "Sora Protocol v2 events namespace",
+  "$defs": {
+    "EventsSubscribeParams": {
+      "type": "object",
+      "required": ["topics"],
+      "properties": {
+        "topics": {"type": "array", "items": {"type": "string"}},
+        "filter": {"$ref": "#/$defs/JsonObject"},
+        "since": {"type": "integer", "minimum": 0}
+      },
+      "additionalProperties": true
+    },
+    "EventsSubscribeResult": {
+      "type": "object",
+      "required": ["subscription_id", "topics", "last_seq", "replayed", "truncated"],
+      "properties": {
+        "subscription_id": {"type": "string"},
+        "topics": {"type": "array", "items": {"type": "string"}},
+        "last_seq": {"type": "integer"},
+        "replayed": {"type": "integer"},
+        "truncated": {"type": "boolean"}
+      },
+      "additionalProperties": true
+    },
+    "EventsUnsubscribeParams": {
+      "type": "object",
+      "required": ["subscription_id"],
+      "properties": {"subscription_id": {"type": "string"}},
+      "additionalProperties": true
+    },
+    "EventsUnsubscribeResult": {
+      "type": "object",
+      "required": ["subscription_id", "unsubscribed"],
+      "properties": {
+        "subscription_id": {"type": "string"},
+        "unsubscribed": {"type": "boolean"}
+      },
+      "additionalProperties": true
+    },
+    "EventsReplayParams": {
+      "type": "object",
+      "required": ["since"],
+      "properties": {
+        "since": {"type": "integer", "minimum": 0},
+        "topics": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": true
+    },
+    "EventsReplayResult": {
+      "type": "object",
+      "required": ["replayed", "last_seq", "truncated"],
+      "properties": {
+        "replayed": {"type": "integer"},
+        "last_seq": {"type": "integer"},
+        "truncated": {"type": "boolean"}
+      },
+      "additionalProperties": true
+    }
+  }
+}

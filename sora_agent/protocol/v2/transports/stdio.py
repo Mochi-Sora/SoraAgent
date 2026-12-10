@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import sys
-from typing import IO
+from typing import IO, Any
 
 from ..envelope import encode_frame
 from ..server import ProtocolServer, Session
@@ -25,6 +26,20 @@ async def serve_stdio(
     writer = stdout if stdout is not None else sys.stdout
     if session is None:
         session = server.new_session(remote="stdio", loopback=True)
+
+    async def send_frames(frames: list[dict[str, Any]]) -> None:
+        async with session.flush_lock:
+            for frame in frames:
+                writer.write(encode_frame(frame) + "\n")
+            writer.flush()
+
+    async def pump() -> None:
+        while True:
+            await session.wakeup.wait()
+            session.wakeup.clear()
+            await send_frames(session.drain())
+
+    pump_task = asyncio.create_task(pump())
     try:
         while session.close_code is None:
             line = await asyncio.to_thread(reader.readline)
@@ -33,10 +48,11 @@ async def serve_stdio(
             if not line.strip():
                 continue
             frames = await server.process(session, line)
-            for frame in frames:
-                writer.write(encode_frame(frame) + "\n")
-            writer.flush()
+            await send_frames(frames)
     finally:
+        pump_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await pump_task
         server.close_session(session)
     return session
 

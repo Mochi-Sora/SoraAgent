@@ -45,6 +45,10 @@ class Registry(Generic[T]):
         """Return the registered keys in insertion order."""
         return tuple(self._handlers)
 
+    def unregister(self, key: str) -> T | None:
+        """Remove and return the handler for ``key``, if any."""
+        return self._handlers.pop(key, None)
+
     def __contains__(self, key: object) -> bool:
         return key in self._handlers
 

@@ -7,6 +7,7 @@ transports stay dependency-free.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import ipaddress
 from typing import Any
 
@@ -45,17 +46,32 @@ async def serve_websocket(
 
     async def handle(websocket: Any) -> None:
         session = server.new_session(remote=_remote(websocket), loopback=loopback)
+
+        async def send_frames(frames: list[dict[str, Any]]) -> None:
+            async with session.flush_lock:
+                for frame in frames:
+                    await websocket.send(encode_frame(frame))
+
+        async def pump() -> None:
+            while True:
+                await session.wakeup.wait()
+                session.wakeup.clear()
+                await send_frames(session.drain())
+
+        pump_task = asyncio.create_task(pump())
         try:
             async for message in websocket:
                 if not isinstance(message, str):
                     continue
                 frames = await server.process(session, message)
-                for frame in frames:
-                    await websocket.send(encode_frame(frame))
+                await send_frames(frames)
                 if session.close_code is not None:
                     await websocket.close(session.close_code, "closed")
                     break
         finally:
+            pump_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await pump_task
             server.close_session(session)
 
     async with serve(handle, host, port):

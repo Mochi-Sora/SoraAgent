@@ -73,6 +73,48 @@ pub struct EventFrame {
     pub r#type: String,
     pub event: JsonObject,
     pub seq: Option<i64>,
+    pub topic: Option<String>,
+    pub event_seq: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct EventsReplayParams {
+    pub since: i64,
+    pub topics: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct EventsReplayResult {
+    pub replayed: i64,
+    pub last_seq: i64,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct EventsSubscribeParams {
+    pub topics: Vec<String>,
+    pub filter: Option<JsonObject>,
+    pub since: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct EventsSubscribeResult {
+    pub subscription_id: String,
+    pub topics: Vec<String>,
+    pub last_seq: i64,
+    pub replayed: i64,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct EventsUnsubscribeParams {
+    pub subscription_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct EventsUnsubscribeResult {
+    pub subscription_id: String,
+    pub unsubscribed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -131,6 +173,82 @@ pub struct PingParams {
 pub struct PingResult {
     pub ts: i64,
     pub server_time: i64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginDisableParams {
+    pub plugin: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginDisableResult {
+    pub plugin: String,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginEnableParams {
+    pub plugin: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginEnableResult {
+    pub plugin: String,
+    pub enabled: bool,
+    pub namespace: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginHealthInfo {
+    pub plugin: String,
+    pub namespace: String,
+    pub version: Option<Json>,
+    pub enabled: bool,
+    pub signed: bool,
+    pub healthy: bool,
+    pub transport: Option<Json>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginHealthResult {
+    pub plugins: Vec<PluginHealthInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginInfo {
+    pub plugin: String,
+    pub namespace: String,
+    pub version: Option<Json>,
+    pub enabled: bool,
+    pub transport: Option<Json>,
+    pub scopes: Option<Vec<String>>,
+    pub methods: Option<Vec<String>>,
+    pub events: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginListResult {
+    pub plugins: Vec<PluginInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginManifest {
+    pub manifest_version: i64,
+    pub plugin: String,
+    pub namespace: String,
+    pub version: Option<String>,
+    pub protocol: ProtocolRange,
+    pub transport: PluginTransportSpec,
+    pub methods: Vec<String>,
+    pub events: Vec<String>,
+    pub scopes: Vec<String>,
+    pub signature: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginTransportSpec {
+    pub kind: String,
+    pub path: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

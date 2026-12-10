@@ -57,6 +57,42 @@ class EventFrame(TypedDict, total=False):
     type: str
     event: JsonObject
     seq: int
+    topic: str
+    event_seq: int
+
+class EventsReplayParams(TypedDict, total=False):
+    # required: since
+    since: int
+    topics: list[str]
+
+class EventsReplayResult(TypedDict, total=False):
+    # required: last_seq, replayed, truncated
+    replayed: int
+    last_seq: int
+    truncated: bool
+
+class EventsSubscribeParams(TypedDict, total=False):
+    # required: topics
+    topics: list[str]
+    filter: JsonObject
+    since: int
+
+class EventsSubscribeResult(TypedDict, total=False):
+    # required: last_seq, replayed, subscription_id, topics, truncated
+    subscription_id: str
+    topics: list[str]
+    last_seq: int
+    replayed: int
+    truncated: bool
+
+class EventsUnsubscribeParams(TypedDict, total=False):
+    # required: subscription_id
+    subscription_id: str
+
+class EventsUnsubscribeResult(TypedDict, total=False):
+    # required: subscription_id, unsubscribed
+    subscription_id: str
+    unsubscribed: bool
 
 class HelloParams(TypedDict, total=False):
     # required: client, protocol
@@ -103,6 +139,72 @@ class PingResult(TypedDict, total=False):
     # required: server_time, ts
     ts: int
     server_time: int
+
+class PluginDisableParams(TypedDict, total=False):
+    # required: plugin
+    plugin: str
+
+class PluginDisableResult(TypedDict, total=False):
+    # required: enabled, plugin
+    plugin: str
+    enabled: bool
+
+class PluginEnableParams(TypedDict, total=False):
+    # required: plugin
+    plugin: str
+
+class PluginEnableResult(TypedDict, total=False):
+    # required: enabled, namespace, plugin
+    plugin: str
+    enabled: bool
+    namespace: str
+
+class PluginHealthInfo(TypedDict, total=False):
+    # required: enabled, healthy, namespace, plugin, signed
+    plugin: str
+    namespace: str
+    version: Any
+    enabled: bool
+    signed: bool
+    healthy: bool
+    transport: Any
+
+class PluginHealthResult(TypedDict, total=False):
+    # required: plugins
+    plugins: list[PluginHealthInfo]
+
+class PluginInfo(TypedDict, total=False):
+    # required: enabled, namespace, plugin
+    plugin: str
+    namespace: str
+    version: Any
+    enabled: bool
+    transport: Any
+    scopes: list[str]
+    methods: list[str]
+    events: list[str]
+
+class PluginListResult(TypedDict, total=False):
+    # required: plugins
+    plugins: list[PluginInfo]
+
+class PluginManifest(TypedDict, total=False):
+    # required: events, manifest_version, methods, namespace, plugin, protocol, scopes, transport
+    manifest_version: int
+    plugin: str
+    namespace: str
+    version: str
+    protocol: ProtocolRange
+    transport: PluginTransportSpec
+    methods: list[str]
+    events: list[str]
+    scopes: list[str]
+    signature: str
+
+class PluginTransportSpec(TypedDict, total=False):
+    # required: kind
+    kind: str
+    path: str
 
 class ProtocolRange(TypedDict, total=False):
     # required: max, min

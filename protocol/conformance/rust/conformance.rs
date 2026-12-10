@@ -57,6 +57,8 @@ fn main() {
         r#type: "core.pairing.approved".into(),
         event,
         seq: Some(1),
+        topic: None,
+        event_seq: None,
     };
 
     let _ = HelloResult {

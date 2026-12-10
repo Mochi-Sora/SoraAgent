@@ -6,6 +6,25 @@ Versions before 0.2.0 were development builds: they were not tagged or published
 as GitHub releases, so the 0.1.x entries below are history rather than
 installable tags.
 
+## [Unreleased]
+
+### Added
+
+- General `events.subscribe`, `events.unsubscribe`, and `events.replay` in the
+  v2 core. Adapters declare topics; subscribers need the `observe` scope; events
+  carry `topic` and a server-wide `event_seq`, and a bounded log supports
+  `since` replay.
+- Signed plugin manifests for the v2 `plugins` namespace: HMAC-SHA256 over
+  canonical JSON with a local trust key, default-deny registration, reserved
+  namespace and collision checks, allowlisted scopes, and an out-of-process
+  newline-delimited JSON Unix-socket transport. `office.*` is the first
+  plugin-provided namespace.
+- Product profiles in `core.hello`: per-product scope caps and limit overrides,
+  selected by `client.product`.
+- Manifest tooling: `python -m sora_agent.protocol.v2.plugins` can generate a
+  trust key and sign or verify manifests.
+- JSON Schemas and generated types for the `events` and `plugins` namespaces.
+
 ## [0.4.2] - 2026-12-09
 
 ### Added

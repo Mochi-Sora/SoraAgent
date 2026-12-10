@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import logging
 import uuid
@@ -25,10 +26,14 @@ from .auth import (
     SCOPE_UPDATE,
     DeviceToken,
     TokenStore,
-    allows,
     now_ms,
 )
-from .capabilities import CORE_CAPABILITIES, negotiate
+from .capabilities import (
+    CAP_EVENTS_REPLAY,
+    CAP_EVENTS_SUBSCRIBE,
+    CORE_CAPABILITIES,
+    negotiate,
+)
 from .envelope import (
     PROTOCOL_VERSION,
     error_response,
@@ -48,6 +53,15 @@ from .errors import (
     ERROR_UNAUTHORIZED,
     ERROR_UNSUPPORTED,
     ProtocolError,
+)
+from .events import EventHub
+from .plugins import (
+    PluginError,
+    PluginManifest,
+    PluginRegistry,
+    PluginTransport,
+    PluginTransportError,
+    transport_for_manifest,
 )
 
 log = logging.getLogger("sora_agent.protocol.v2")
@@ -97,6 +111,19 @@ class ServerInfo:
         return data
 
 
+@dataclass(frozen=True)
+class ProductProfile:
+    """Per-product overrides applied at ``core.hello``.
+
+    ``scopes`` caps what a token may exercise for this product (loopback trust
+    issues a token with the cap; authenticated tokens are intersected with it).
+    ``limits`` overrides the server-wide limits in the hello response.
+    """
+
+    limits: Limits | None = None
+    scopes: frozenset[str] | None = None
+
+
 class ReplayBuffer:
     """Bounded event replay buffer."""
 
@@ -143,6 +170,9 @@ class Session:
     close_code: int | None = None
     outbox: list[dict[str, Any]] = field(default_factory=list)
     replay: ReplayBuffer = field(init=False)
+    limits: Limits = field(default_factory=lambda: Limits())
+    wakeup: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
+    flush_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
     _seq: int = 0
 
     def __post_init__(self) -> None:
@@ -155,10 +185,24 @@ class Session:
     def send(self, frame: Mapping[str, Any]) -> None:
         self.outbox.append(dict(frame))
 
-    def send_event(self, event_type: str, event: Mapping[str, Any]) -> dict[str, Any]:
-        frame = event_frame(event_type, event, self.next_seq())
+    def send_event(
+        self,
+        event_type: str,
+        event: Mapping[str, Any],
+        *,
+        topic: str | None = None,
+        event_seq: int | None = None,
+    ) -> dict[str, Any]:
+        frame = event_frame(
+            event_type,
+            event,
+            self.next_seq(),
+            topic=topic,
+            event_seq=event_seq,
+        )
         self.outbox.append(frame)
         self.replay.append(frame)
+        self.wakeup.set()
         return frame
 
     def drain(self) -> list[dict[str, Any]]:
@@ -184,6 +228,10 @@ class ProtocolServer:
         trust_loopback: bool = True,
         capabilities: Iterable[str] | None = None,
         update_handler: Callable[[], Any] | None = None,
+        event_topics: Iterable[str] = (),
+        products: Mapping[str, ProductProfile] | None = None,
+        plugins: PluginRegistry | None = None,
+        plugin_transports: Mapping[str, PluginTransport] | None = None,
         now: Callable[[], int] = now_ms,
     ) -> None:
         self.info = info or ServerInfo()
@@ -196,6 +244,12 @@ class ProtocolServer:
         self._scopes: dict[str, frozenset[str]] = {}
         self._cancellers: dict[str, Callable[[], bool]] = {}
         self._sessions: set[Session] = set()
+        self._events = EventHub(replay_window=self.limits.replay_window)
+        self._events.declare(*event_topics)
+        self.products = dict(products or {})
+        self.plugins = plugins
+        self._plugin_transports = dict(plugin_transports or {})
+        self._activated: set[str] = set()
         self._capabilities: set[str] = set(
             CORE_CAPABILITIES if capabilities is None else capabilities
         )
@@ -235,6 +289,27 @@ class ProtocolServer:
             log.exception("canceller %s failed", request_id)
             return False
 
+    # -- events ---------------------------------------------------------------
+
+    def declare_event_topics(self, *topics: str) -> None:
+        """Declare topics that clients may subscribe to."""
+        self._events.declare(*topics)
+
+    @property
+    def event_topics(self) -> tuple[str, ...]:
+        return self._events.topics()
+
+    def publish(
+        self,
+        topic: str,
+        event_type: str,
+        event: Mapping[str, Any],
+        *,
+        exclude: Session | None = None,
+    ) -> list[Session]:
+        """Fan an event out to subscribers and return the receiving sessions."""
+        return self._events.publish(topic, event_type, event, exclude=exclude)
+
     @property
     def capabilities(self) -> tuple[str, ...]:
         return tuple(sorted(self._capabilities))
@@ -248,8 +323,32 @@ class ProtocolServer:
         self.register("core.ping", self._ping, scopes=())
         self.register("core.cancel", self._cancel, scopes=())
         self.register("core.resume", self._resume, scopes=())
+        self.register(
+            "events.subscribe",
+            self._events_subscribe,
+            capability=CAP_EVENTS_SUBSCRIBE,
+            scopes={SCOPE_OBSERVE},
+        )
+        self.register(
+            "events.unsubscribe",
+            self._events_unsubscribe,
+            scopes={SCOPE_OBSERVE},
+        )
+        self.register(
+            "events.replay",
+            self._events_replay,
+            capability=CAP_EVENTS_REPLAY,
+            scopes={SCOPE_OBSERVE},
+        )
         if self.update_handler is not None:
             self.register("core.update", self._update, scopes={SCOPE_UPDATE})
+        if self.plugins is not None:
+            self.register("plugins.list", self._plugins_list, scopes={SCOPE_PLUGINS})
+            self.register("plugins.health", self._plugins_health, scopes={SCOPE_PLUGINS})
+            self.register("plugins.enable", self._plugins_enable, scopes={SCOPE_ADMIN})
+            self.register(
+                "plugins.disable", self._plugins_disable, scopes={SCOPE_ADMIN}
+            )
 
     @staticmethod
     def _default_scopes(request_type: str) -> frozenset[str]:
@@ -286,6 +385,7 @@ class ProtocolServer:
 
     def close_session(self, session: Session) -> None:
         self._sessions.discard(session)
+        self._events.drop_session(session)
 
     # -- pairing --------------------------------------------------------------
 
@@ -368,7 +468,7 @@ class ProtocolServer:
             return session.drain()
 
         required = self._scopes.get(frame.type, frozenset())
-        if not allows(session.token, required):
+        if not _session_allows(session, required):
             session.send(
                 error_response(
                     frame.id,
@@ -447,6 +547,19 @@ class ProtocolServer:
             raise ProtocolError(ERROR_BAD_REQUEST, "client must be an object")
         session.client = dict(client)
 
+        profile = self._profile(session)
+        cap = (
+            frozenset(profile.scopes)
+            if profile is not None and profile.scopes is not None
+            else ALL_SCOPES
+        )
+        limits = (
+            profile.limits
+            if profile is not None and profile.limits is not None
+            else self.limits
+        )
+        session.limits = limits
+
         offered = params.get("capabilities", params.get("features", []))
         if not isinstance(offered, list):
             raise ProtocolError(ERROR_BAD_REQUEST, "capabilities must be an array")
@@ -466,6 +579,8 @@ class ProtocolServer:
             record = self.tokens.authenticate(raw_token.strip())
             if record is None:
                 reason = "unknown"
+            else:
+                record = _clamp_token(record, cap)
 
         if record is None and session.loopback and self.trust_loopback:
             if session.token is not None and self.tokens.authenticate(
@@ -473,12 +588,12 @@ class ProtocolServer:
             ):
                 record = session.token
             else:
-                record = self.tokens.issue(f"loopback:{session.remote}", ALL_SCOPES)
+                record = self.tokens.issue(f"loopback:{session.remote}", cap)
 
         if record is None:
             challenge = self.tokens.request_pairing(
                 str(session.client.get("name") or "unknown"),
-                DEFAULT_PAIRING_SCOPES,
+                DEFAULT_PAIRING_SCOPES & cap,
             )
             session.pending_code = challenge.code
             session.authenticated = False
@@ -511,13 +626,19 @@ class ProtocolServer:
             "protocol": PROTOCOL_VERSION,
             "namespaces": list(self.namespaces),
             "capabilities": list(negotiate(offered, self.capabilities)),
-            "limits": self.limits.to_dict(),
+            "limits": limits.to_dict(),
             "auth": auth_info,
             "resume": {
                 "supported": True,
-                "replay_window": self.limits.replay_window,
+                "replay_window": limits.replay_window,
             },
         }
+
+    def _profile(self, session: Session) -> ProductProfile | None:
+        product = session.client.get("product")
+        if isinstance(product, str):
+            return self.products.get(product) or self.products.get("*")
+        return self.products.get("*")
 
     def _ping(self, _session: Session, params: Mapping[str, Any]) -> dict[str, int]:
         ts = params.get("ts")
@@ -549,6 +670,152 @@ class ProtocolServer:
             "truncated": truncated,
         }
 
+    # -- events ---------------------------------------------------------------
+
+    def _events_subscribe(
+        self, session: Session, params: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        topics = params.get("topics")
+        if isinstance(topics, str):
+            topics = [topics]
+        if not isinstance(topics, list) or not topics:
+            raise ProtocolError(ERROR_BAD_REQUEST, "topics must be a non-empty array")
+        result = self._events.subscribe(
+            session,
+            topics,
+            params.get("filter"),
+            since=params.get("since"),
+        )
+        return {
+            "subscription_id": result.subscription_id,
+            "topics": list(result.topics),
+            "last_seq": result.last_seq,
+            "replayed": result.replayed,
+            "truncated": result.truncated,
+        }
+
+    def _events_unsubscribe(
+        self, session: Session, params: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        subscription_id = params.get("subscription_id")
+        if not isinstance(subscription_id, str) or not subscription_id.strip():
+            raise ProtocolError(ERROR_BAD_REQUEST, "subscription_id is required")
+        subscription_id = subscription_id.strip()
+        return {
+            "subscription_id": subscription_id,
+            "unsubscribed": self._events.unsubscribe(session, subscription_id),
+        }
+
+    def _events_replay(
+        self, session: Session, params: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        since = params.get("since")
+        if isinstance(since, bool) or not isinstance(since, int) or since < 0:
+            raise ProtocolError(
+                ERROR_BAD_REQUEST, "since must be a non-negative integer"
+            )
+        topics = params.get("topics")
+        if topics is None:
+            topics = list(self._events.topics())
+        if isinstance(topics, str):
+            topics = [topics]
+        if not isinstance(topics, list):
+            raise ProtocolError(ERROR_BAD_REQUEST, "topics must be an array")
+        if not topics:
+            return {
+                "replayed": 0,
+                "last_seq": self._events.last_seq,
+                "truncated": False,
+            }
+        replayed, truncated = self._events.replay(session, topics, since=since)
+        return {
+            "replayed": replayed,
+            "last_seq": self._events.last_seq,
+            "truncated": truncated,
+        }
+
+    # -- plugins --------------------------------------------------------------
+
+    def _require_plugin_name(self, params: Mapping[str, Any]) -> str:
+        name = params.get("plugin")
+        if not isinstance(name, str) or not name.strip():
+            raise ProtocolError(ERROR_BAD_REQUEST, "plugin is required")
+        return name.strip()
+
+    def _plugins_list(
+        self, _session: Session, _params: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        assert self.plugins is not None
+        return {"plugins": self.plugins.list()}
+
+    def _plugins_health(
+        self, _session: Session, _params: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        assert self.plugins is not None
+        items = self.plugins.health()
+        for item in items:
+            manifest = self.plugins.get(str(item["plugin"]))
+            item["transport"] = manifest.transport.get("kind")
+            item["healthy"] = bool(item["enabled"]) and (
+                str(item["plugin"]) in self._plugin_transports
+            )
+        return {"plugins": items}
+
+    def _plugins_enable(
+        self, _session: Session, params: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        name = self._require_plugin_name(params)
+        manifest = self._activate_plugin(name)
+        return {"plugin": name, "enabled": True, "namespace": manifest.namespace}
+
+    def _plugins_disable(
+        self, _session: Session, params: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        name = self._require_plugin_name(params)
+        assert self.plugins is not None
+        try:
+            manifest = self.plugins.disable(name)
+        except PluginError as exc:
+            raise ProtocolError(ERROR_BAD_REQUEST, str(exc)) from exc
+        self._deactivate_plugin(manifest)
+        return {"plugin": name, "enabled": False}
+
+    def _activate_plugin(self, name: str) -> PluginManifest:
+        assert self.plugins is not None
+        try:
+            manifest = self.plugins.get(name)
+        except PluginError as exc:
+            raise ProtocolError(ERROR_BAD_REQUEST, str(exc)) from exc
+        if name in self._activated:
+            return manifest
+        existing = set(self._requests.types())
+        collisions = sorted(method for method in manifest.methods if method in existing)
+        if collisions:
+            raise ProtocolError(
+                ERROR_BAD_REQUEST,
+                f"method collision: {', '.join(collisions)}",
+            )
+        if name not in self._plugin_transports:
+            transport = transport_for_manifest(manifest)
+            if transport is not None:
+                self._plugin_transports[name] = transport
+        for method in manifest.methods:
+            self.register(
+                method,
+                _plugin_handler(self, manifest, method),
+                scopes=manifest.scopes or None,
+            )
+        self.plugins.enable(name)
+        self._activated.add(name)
+        return manifest
+
+    def _deactivate_plugin(self, manifest: PluginManifest) -> None:
+        for method in manifest.methods:
+            self._requests.unregister(method)
+            self._scopes.pop(method, None)
+            self._capabilities.discard(method)
+        self._activated.discard(manifest.plugin)
+
     async def _update(
         self, _session: Session, _params: Mapping[str, Any]
     ) -> dict[str, Any]:
@@ -564,9 +831,58 @@ class ProtocolServer:
         return dict(result)
 
 
+def _session_allows(session: Session, required: frozenset[str] | set[str]) -> bool:
+    if not required:
+        return True
+    if SCOPE_ADMIN in session.scopes:
+        return True
+    return frozenset(required) <= session.scopes
+
+
+def _clamp_token(record: DeviceToken, cap: frozenset[str]) -> DeviceToken:
+    """Intersect a stored token with a product's scope cap."""
+    if cap == ALL_SCOPES or record.scopes <= cap:
+        return record
+    return DeviceToken(
+        token=record.token,
+        device=record.device,
+        scopes=record.scopes & cap,
+        expires_at=record.expires_at,
+        revoked=record.revoked,
+    )
+
+
+def _plugin_handler(
+    server: ProtocolServer, manifest: PluginManifest, method: str
+) -> Handler:
+    async def handler(
+        _session: Session, params: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        registry = server.plugins
+        if registry is None or not registry.enabled(manifest.plugin):
+            raise ProtocolError(
+                ERROR_UNSUPPORTED, f"plugin {manifest.plugin} is disabled"
+            )
+        transport = server._plugin_transports.get(manifest.plugin)
+        if transport is None:
+            raise ProtocolError(
+                ERROR_INTERNAL, f"plugin {manifest.plugin} has no transport"
+            )
+        try:
+            result = await transport.request(method, dict(params))
+        except PluginTransportError as exc:
+            raise ProtocolError(ERROR_INTERNAL, str(exc)) from exc
+        if not isinstance(result, Mapping):
+            raise ProtocolError(ERROR_INTERNAL, "plugin returned a non-object result")
+        return dict(result)
+
+    return handler
+
+
 __all__ = [
     "Handler",
     "Limits",
+    "ProductProfile",
     "ProtocolServer",
     "ReplayBuffer",
     "ServerInfo",

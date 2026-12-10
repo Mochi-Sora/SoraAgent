@@ -64,7 +64,9 @@
           "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$"
         },
         "event": {"$ref": "#/$defs/JsonObject"},
-        "seq": {"type": "integer", "minimum": 1}
+        "seq": {"type": "integer", "minimum": 1},
+        "topic": {"type": "string"},
+        "event_seq": {"type": "integer", "minimum": 1}
       },
       "additionalProperties": true
     }

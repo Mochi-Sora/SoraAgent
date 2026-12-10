@@ -52,6 +52,42 @@ export interface EventFrame {
   type: string;
   event: JsonObject;
   seq?: number;
+  topic?: string;
+  event_seq?: number;
+}
+
+export interface EventsReplayParams {
+  since: number;
+  topics?: string[];
+}
+
+export interface EventsReplayResult {
+  replayed: number;
+  last_seq: number;
+  truncated: boolean;
+}
+
+export interface EventsSubscribeParams {
+  topics: string[];
+  filter?: JsonObject;
+  since?: number;
+}
+
+export interface EventsSubscribeResult {
+  subscription_id: string;
+  topics: string[];
+  last_seq: number;
+  replayed: number;
+  truncated: boolean;
+}
+
+export interface EventsUnsubscribeParams {
+  subscription_id: string;
+}
+
+export interface EventsUnsubscribeResult {
+  subscription_id: string;
+  unsubscribed: boolean;
 }
 
 export interface HelloParams {
@@ -102,6 +138,72 @@ export interface PingParams {
 export interface PingResult {
   ts: number;
   server_time: number;
+}
+
+export interface PluginDisableParams {
+  plugin: string;
+}
+
+export interface PluginDisableResult {
+  plugin: string;
+  enabled: boolean;
+}
+
+export interface PluginEnableParams {
+  plugin: string;
+}
+
+export interface PluginEnableResult {
+  plugin: string;
+  enabled: boolean;
+  namespace: string;
+}
+
+export interface PluginHealthInfo {
+  plugin: string;
+  namespace: string;
+  version?: string | null;
+  enabled: boolean;
+  signed: boolean;
+  healthy: boolean;
+  transport?: string | null;
+}
+
+export interface PluginHealthResult {
+  plugins: PluginHealthInfo[];
+}
+
+export interface PluginInfo {
+  plugin: string;
+  namespace: string;
+  version?: string | null;
+  enabled: boolean;
+  transport?: string | null;
+  scopes?: string[];
+  methods?: string[];
+  events?: string[];
+}
+
+export interface PluginListResult {
+  plugins: PluginInfo[];
+}
+
+export interface PluginManifest {
+  manifest_version: number;
+  plugin: string;
+  namespace: string;
+  version?: string;
+  protocol: ProtocolRange;
+  transport: PluginTransportSpec;
+  methods: string[];
+  events: string[];
+  scopes: string[];
+  signature?: string;
+}
+
+export interface PluginTransportSpec {
+  kind: string;
+  path?: string;
 }
 
 export interface ProtocolRange {
