@@ -1,8 +1,9 @@
 """Sora protocol core.
 
-Phase 1 contains the dependency-free v1 framing, parsing, errors, value
-helpers, and the handler registry. Phase 2 adds the v2 envelope, transports,
-capabilities, and schema-backed validation.
+This package contains the frozen v1 framing, parsing, errors, value helpers,
+and the handler registry. v1 is deprecated as of SoraAgent 0.4.3 and is removed
+in 0.5.0; new integrations use :mod:`sora_agent.protocol.v2`, specified in
+``docs/protocol/v2.md``.
 """
 
 from __future__ import annotations

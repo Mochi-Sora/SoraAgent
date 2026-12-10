@@ -6,7 +6,10 @@ Versions before 0.2.0 were development builds: they were not tagged or published
 as GitHub releases, so the 0.1.x entries below are history rather than
 installable tags.
 
-## [Unreleased]
+## [0.4.3] - 2026-12-10
+
+Sora Protocol v2 is now the published contract. SoraDesk defaults to it, and the
+canonical specification and migration guide live in [`docs/protocol/`](docs/protocol/).
 
 ### Added
 
@@ -24,6 +27,15 @@ installable tags.
 - Manifest tooling: `python -m sora_agent.protocol.v2.plugins` can generate a
   trust key and sign or verify manifests.
 - JSON Schemas and generated types for the `events` and `plugins` namespaces.
+- Canonical [`docs/protocol/v2.md`](docs/protocol/v2.md) and
+  [`docs/protocol/v1-to-v2.md`](docs/protocol/v1-to-v2.md).
+
+### Deprecated
+
+- The v1 bridge protocol (`sora_agent.protocol`, and the v1 path in the SoraDesk
+  bridge) is deprecated as of 0.4.3. It remains supported through 0.4.x for
+  compatibility and is scheduled for removal in **0.5.0**. New integrations use
+  Sora Protocol v2.
 
 ## [0.4.2] - 2026-12-09
 

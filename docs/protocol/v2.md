@@ -1,0 +1,597 @@
+# Sora Protocol v2 — Specification
+
+| Field | Value |
+|---|---|
+| Status | 2.0.0 — Published 2026-12-10 |
+| Version | 2.0.0 |
+| Owner | SoraAgent |
+| Canonical location | This document (`sora_agent/docs/protocol/v2.md`) |
+| Supersedes | SoraDesk ⇄ SoraAgent bridge protocol v1 (frozen) |
+| Related | [v1-to-v2.md](./v1-to-v2.md) (migration guide) |
+
+> Published with SoraAgent 0.4.3. SoraDesk defaults to v2 and SoraAvatar uses
+> its `events.subscribe` surface. Items marked **Open item** are non-normative
+> details (mostly payload schemas) that may evolve additively without a major
+> version change.
+
+---
+
+## 1. Scope
+
+Sora Protocol v2 is the single contract between SoraAgent and every product that
+consumes its runtime: SoraDesk, SoraAvatar, SoraOffice, plugins, CLI tools, and
+future products.
+
+It defines:
+
+- the frame envelope and transport rules;
+- connection lifecycle, authentication, and scopes;
+- capability negotiation;
+- namespaced request and event families;
+- streaming, sequencing, cancellation, resume, and replay;
+- errors, close codes, limits, and versioning.
+
+It does not define product UI, storage formats, or model behavior.
+
+---
+
+## 2. Conventions
+
+- **MUST**, **MUST NOT**, **SHOULD**, **SHOULD NOT**, and **MAY** are used as in RFC 2119.
+- JSON is UTF-8. Integers are JSON numbers without fractional parts.
+- Timestamps minted by the protocol are Unix epoch milliseconds.
+- Product pass-through values (for example SoraAgent calendar ISO-8601 strings) are documented at the method.
+- Unknown fields MUST be ignored.
+- Unknown request types MUST return `core.unsupported`.
+- Unknown event types MUST be ignored.
+- The major version is the integer `v`.
+
+---
+
+## 3. Versioning and naming
+
+- Protocol name: **Sora Protocol v2**.
+- Major version: `2`.
+- The `v` field is the only major-version marker.
+- Additive changes do not bump `v`.
+- Breaking changes require v3.
+- Request and event types are dotted: `namespace.method` and `namespace.event`.
+- Capabilities are dotted strings, for example `chat.streaming` and `media.fetch`.
+
+---
+
+## 4. Transports
+
+All transports carry the same envelopes and lifecycle. Transport details MUST NOT
+change namespace semantics.
+
+### 4.1 WebSocket
+
+- Text frames, UTF-8, one JSON object per frame.
+- Loopback MAY use `ws://`; non-loopback MUST use `wss://`.
+- Default endpoint: `ws://127.0.0.1:18791`.
+- SSH mode is a tunnel only; it dials loopback exactly like local mode.
+
+### 4.2 stdio
+
+- Newline-delimited JSON on stdin/stdout.
+- Logs MUST go to stderr, never stdout.
+- Intended for plugins, CLI tools, and child processes.
+
+### 4.3 Unix-domain socket
+
+- Filesystem path owned by the current user.
+- Permissions MUST be owner-only (`0600` or stricter).
+- Intended for local daemons and out-of-process plugins.
+
+### 4.4 Optional dependency
+
+The protocol core and the stdio/Unix-socket transports use only the Python
+standard library. WebSocket support is an optional extra.
+
+---
+
+## 5. Frame envelope
+
+### 5.1 Request
+
+```json
+{"v": 2, "id": "r-1", "type": "chat.send", "params": {"session_id": null, "text": "Hello"}}
+```
+
+- `id`: string or integer, unique per connection for the request lifetime.
+- `type`: dotted request name.
+- `params`: object; MAY be omitted when empty.
+
+### 5.2 Response
+
+```json
+{"v": 2, "id": "r-1", "ok": true, "result": {"session_id": "s-1", "turn_id": "t-1"}}
+```
+
+```json
+{"v": 2, "id": "r-1", "ok": false, "error": {"code": "chat.busy", "message": "turn already running", "retryable": true}}
+```
+
+- A response carries exactly one of `result` or `error`.
+- `id` echoes the request id.
+
+### 5.3 Event
+
+```json
+{"v": 2, "type": "chat.delta", "event": {"session_id": "s-1", "turn_id": "t-1", "seq": 7, "text": "Hel"}, "seq": 7}
+```
+
+- Events have no `id`.
+- Streamed events carry `seq`.
+- Terminal events are documented per namespace.
+
+### 5.4 Unknown content
+
+- Unknown fields MUST be ignored.
+- Unknown request types return `core.unsupported`.
+- Unknown events MUST be ignored, not treated as errors.
+
+---
+
+## 6. Connection lifecycle
+
+State machine: `connecting → hello → authenticated → active → closing`.
+
+### 6.1 First frame
+
+The first client frame MUST be `core.hello`. Before a successful hello, every
+request except `core.ping` fails with `core.not_paired`.
+
+If no hello arrives within the hello timeout, the server closes with `4408`.
+
+### 6.2 `core.hello`
+
+Request:
+
+```json
+{
+  "v": 2,
+  "id": "h-1",
+  "type": "core.hello",
+  "params": {
+    "client": {"name": "SoraDesk", "product": "soradesk", "version": "0.3.0", "platform": "macos"},
+    "protocol": {"min": 2, "max": 2},
+    "capabilities": ["chat.streaming", "specialists"],
+    "auth": {"token": null}
+  }
+}
+```
+
+Result:
+
+```json
+{
+  "v": 2,
+  "id": "h-1",
+  "ok": true,
+  "result": {
+    "server": {"name": "SoraAgent", "version": "0.5.0", "adapter": "sora-desktop", "adapter_version": "0.3.0"},
+    "protocol": 2,
+    "namespaces": ["core", "chat", "sessions", "memory", "calendar", "media", "specialists", "events"],
+    "capabilities": ["chat.streaming", "specialists", "core.update"],
+    "limits": {"max_frame_bytes": 1048576, "max_upload_bytes": 26214400, "max_inflight": 8},
+    "auth": {"paired": true, "scopes": ["chat", "sessions:read", "memory:read"], "expires_at": 1796274001000},
+    "resume": {"supported": true, "replay_window": 256}
+  }
+}
+```
+
+Rules:
+
+- The server selects a major version in the client’s requested range.
+- A v2 server MAY accept v1 through the shim during deprecation.
+- Missing or unknown capabilities are unsupported, never an error.
+- The server MUST NOT require a frame the negotiated version does not define.
+
+### 6.3 Authentication and pairing
+
+- Tokens are scoped device tokens.
+- Loopback trust MAY be configured; it still produces scopes.
+- A missing, unknown, or revoked token yields `auth.paired: false` plus a pairing
+  object and a `reason` of `missing`, `unknown`, or `revoked`.
+- After approval the server emits `core.pairing.approved`; the client re-sends
+  `core.hello` with the new token.
+- A token revoked while connected produces `core.unauthorized` and MAY close `4401`.
+- Non-loopback connections require TLS and a token.
+- A product profile MAY cap scopes and override limits. `core.hello` applies the
+  profile selected by `client.product`; loopback tokens are issued with the cap
+  and authenticated tokens are intersected with it.
+
+Pairing, expiry, and revocation are implemented in the Phase 2 core. Token
+rotation and refresh remain open.
+
+### 6.4 Active
+
+- Only negotiated namespaces and scopes may be used.
+- One active turn per session.
+- `max_inflight` bounds concurrent requests.
+
+### 6.5 Closing
+
+- Servers SHOULD send `core.error` before an abnormal close when a frame can still
+  be delivered.
+- Close codes are defined in §16.
+
+---
+
+## 7. Capabilities and negotiation
+
+- Capabilities are dotted strings.
+- The client sends the capabilities it supports; the server sends the intersection
+  it will honor.
+- Capabilities gate optional methods and events, not core lifecycle.
+- A product MUST hide or disable a surface whose capability was not negotiated.
+
+Core capabilities are implemented. Product-namespace minimums are added by
+adapters.
+
+---
+
+## 8. Namespace map
+
+| Namespace | Status | Purpose |
+|---|---|---|
+| `core` | Stable | Handshake, auth, ping, cancel, resume, updates |
+| `chat` | Stable | Turns, streaming, approvals, tools |
+| `sessions` | Stable | Session listing and history |
+| `memory` | Stable | Memory diagnostics and search |
+| `calendar` | Stable | Read-only calendar |
+| `media` | Stable | Uploads and fetches |
+| `specialists` | Stable | Delegation agents |
+| `events` | Stable | Topic subscriptions and replay |
+| `plugins` | Stable | Dynamic manifest lifecycle |
+| `office` | Plugin | Provided by an enabled SoraOffice plugin |
+| `diagnostics` | Draft | Loopback-only operational data |
+
+Rules:
+
+- Built-in namespaces are reserved.
+- Product namespaces MUST be documented and MUST NOT shadow built-ins.
+- New methods/events inside a namespace are additive.
+
+---
+
+## 9. `core` namespace
+
+| Method / event | Kind | Status | Notes |
+|---|---|---|---|
+| `core.hello` | request | Draft | See §6.2 |
+| `core.ping` | request | Draft | `{ts}` → `{ts, server_time}` |
+| `core.cancel` | request | Draft | Cancel a request or turn |
+| `core.resume` | request | Draft | Replay after reconnect |
+| `core.update` | request | Draft | Requires `update` scope |
+| `core.pairing.approved` | event | Draft | `{device_token}` |
+| `core.pairing.denied` | event | Draft | `{reason?}` |
+| `core.error` | event | Draft | Terminal or out-of-band error |
+| `core.updated` | event | Draft | Update progress |
+
+The `core.cancel`, `core.resume`, `core.update`, and `core.updated` payloads are
+implemented in the Phase 2 core.
+
+---
+
+## 10. `chat` namespace
+
+| Method / event | Kind | Status | Notes |
+|---|---|---|---|
+| `chat.send` | request | Draft | `session_id`, `text`, `attachments?` |
+| `chat.inject` | request | Experimental | Mid-turn steering; capability-gated |
+| `chat.interrupt` | request | Draft | `session_id`, `turn_id` |
+| `chat.approve` | request | Draft | `approval_id` |
+| `chat.deny` | request | Draft | `approval_id`, `reason?` |
+| `chat.message` | event | Draft | Complete message, authoritative |
+| `chat.delta` | event | Draft | Streaming text |
+| `chat.reasoning.delta` | event | Draft | Streaming reasoning |
+| `chat.reasoning.end` | event | Draft | Close reasoning block |
+| `chat.tool` | event | Draft | Tool lifecycle |
+| `chat.file_edit` | event | Draft | File edit lifecycle |
+| `chat.progress` | event | Draft | Ephemeral status |
+| `chat.approval` | event | Draft | Awaiting approve/deny |
+| `chat.turn.end` | event | Draft | Terminal per turn |
+
+Streaming rules:
+
+1. The user message echo precedes assistant output.
+2. Deltas are optional; a final `chat.message` is mandatory.
+3. Clients replace accumulated text on the final message.
+4. `chat.turn.end` is sent exactly once per turn.
+5. Ordering is guaranteed within a session, not between sessions.
+
+**Open item:** payload schemas, replacement semantics, and approval deadlines.
+
+---
+
+## 11. `sessions` namespace
+
+| Method / event | Kind | Status | Notes |
+|---|---|---|---|
+| `sessions.list` | request | Draft | Paged |
+| `sessions.history` | request | Draft | Paged |
+| `sessions.updated` | event | Draft | Live session list updates |
+
+**Open item:** `SessionMeta` and `HistoryMessage` schemas.
+
+---
+
+## 12. `memory` namespace
+
+| Method / event | Kind | Status | Notes |
+|---|---|---|---|
+| `memory.stats` | request | Draft | Diagnostics and byte counts |
+| `memory.search` | request | Experimental | Read-only search; scope `memory:read` |
+
+**Open item:** decide whether `memory.search` ships in v2.0 or later.
+
+---
+
+## 13. `calendar` namespace
+
+| Method / event | Kind | Status | Notes |
+|---|---|---|---|
+| `calendar.list` | request | Draft | Read-only; ISO-8601 pass-through |
+
+**Open item:** decide whether date-range filters are added.
+
+---
+
+## 14. `media` namespace
+
+| Method / event | Kind | Status | Notes |
+|---|---|---|---|
+| `media.upload` | request | Draft | Base64 payload, idempotency key optional |
+| `media.fetch` | request | Draft | Whole file in one frame |
+
+**Open item:** size limits, TTL, ownership, and `details.limit_bytes`.
+
+---
+
+## 15. `specialists` namespace
+
+| Method / event | Kind | Status | Notes |
+|---|---|---|---|
+| `specialists.list` | request | Draft | |
+| `specialists.set_status` | request | Draft | active / paused |
+| `specialists.delete` | request | Draft | |
+| `specialists.promote` | request | Draft | Clears provisional marker |
+
+**Open item:** rename the record `version` field to avoid confusion with the
+protocol version.
+
+---
+
+## 16. `events` namespace
+
+| Method / event | Kind | Status | Notes |
+|---|---|---|---|
+| `events.subscribe` | request | Draft | `topics`, `filter?`, `since?`; scope `observe` |
+| `events.unsubscribe` | request | Draft | `subscription_id` |
+| `events.replay` | request | Draft | `topics?`, `since`; scope `observe` |
+
+Rules:
+
+- Subscriptions are read-only and require the `observe` scope.
+- Topics are dotted lowercase labels declared by the adapter. The SoraDesk
+  bridge declares `chat` and `sessions`.
+- Subscribing to `chat` receives `chat` and every `chat.*` topic. Filters are
+  top-level equality matches on the event payload.
+- Unknown or undeclared topics are rejected with `core.bad_request`.
+- Events fan out as ordinary event frames with two extra fields:
+  - `topic`: the routing label the event was published under;
+  - `event_seq`: a server-wide sequence independent of the per-connection
+    `seq` used by `core.resume`.
+- `events.subscribe` returns `subscription_id`, the accepted `topics`, the
+  current `last_seq`, and replay counts.
+- `since` (and `events.replay`) replays matching events from a bounded in-memory
+  log; `truncated` reports a gap.
+- Disconnecting or closing a session drops its subscriptions.
+- The originating client remains the owner of its turns; adapters exclude it
+  when they already deliver the event on its own channel.
+
+## 17. `plugins` namespace and manifests
+
+| Method | Scope | Status | Notes |
+|---|---|---|---|
+| `plugins.list` | `plugins` | Draft | Registered manifests and enabled state |
+| `plugins.health` | `plugins` | Draft | Enabled, signed, and transport readiness |
+| `plugins.enable` | `admin` | Draft | Registers declared methods |
+| `plugins.disable` | `admin` | Draft | Removes declared methods |
+
+Manifest shape (validated by `PluginManifest` and
+`protocol/schema/v2/plugins.json`):
+
+```json
+{
+  "manifest_version": 1,
+  "plugin": "sora-office",
+  "namespace": "office",
+  "version": "0.1.0",
+  "protocol": {"min": 2, "max": 2},
+  "transport": {"kind": "unix", "path": "/run/user/501/sora/office.sock"},
+  "methods": ["office.open"],
+  "events": ["office.changed"],
+  "scopes": ["office"],
+  "signature": "…"
+}
+```
+
+Rules:
+
+- Manifests validate against the schema and are signed with HMAC-SHA256 over
+  the canonical JSON body (excluding `signature`), using a local trust key.
+  An asymmetric scheme can replace HMAC without changing the manifest shape.
+- Registration is default-deny: unsigned or badly signed manifests are rejected.
+- Reserved namespaces (`core`, `chat`, `sessions`, `memory`, `calendar`,
+  `media`, `specialists`, `events`, `plugins`, `diagnostics`) cannot be claimed.
+- Namespace, method, and event collisions are rejected.
+- Methods must live under the manifest namespace; scopes must be known.
+- Plugins run out of process and never import core code. The built-in transport
+  is newline-delimited JSON over a Unix socket: `{id, method, params}` and
+  `{id, ok, result|error}`.
+- Enabling a plugin registers its methods with the declared scopes (or the
+  namespace default, for example `office` → `office`). Disabling removes them.
+- Manifests are generated and verified with
+  `python -m sora_agent.protocol.v2.plugins {generate-key,sign,verify}`.
+
+## 18. `office` namespace
+
+`office.*` is provided by a plugin; no methods are normative in v2.0. A signed
+manifest with `namespace: "office"` registers its methods and events when
+enabled, and `office` joins the advertised namespaces at that point.
+
+---
+
+## 19. `diagnostics` namespace
+
+Loopback-only operational data. Scope `admin`. Exact methods are an **open item**.
+
+---
+
+## 20. Errors
+
+Error object:
+
+```json
+{"code": "chat.busy", "message": "a turn is already running", "retryable": true, "details": {"turn_id": "t-1"}}
+```
+
+Rules:
+
+- Codes are dotted and stable.
+- Unknown codes MUST be surfaced generically.
+- `details` shapes are defined per code.
+- v2 adds `retryable` and structured details.
+
+Core error codes are implemented. Product codes and their details schemas are
+added by adapters.
+
+---
+
+## 21. Authentication and scopes
+
+| Scope | Grants |
+|---|---|
+| `chat` | Send turns, approvals, interrupts |
+| `sessions:read` | List sessions and read history |
+| `memory:read` | Memory statistics and search |
+| `observe` | Subscribe to events |
+| `office` | Office namespaces |
+| `plugins` | Plugin lifecycle |
+| `update` | Framework and bridge updates |
+| `admin` | Diagnostics, token management, configuration |
+
+- A token may carry multiple scopes.
+- Out-of-scope requests return `core.unauthorized`.
+- Non-loopback connections require TLS and a token.
+
+Expiry and revocation are implemented in the in-memory store. Persistent storage
+and rotation remain open.
+
+---
+
+## 22. Limits and flow control
+
+| Limit | Meaning |
+|---|---|
+| `max_frame_bytes` | Maximum ordinary frame size |
+| `max_upload_bytes` | Maximum upload payload |
+| `max_fetch_bytes` | Maximum fetched file |
+| `max_inflight` | Maximum concurrent requests |
+| `replay_window` | Number of events retained for resume |
+| `hello_timeout_ms` | Time allowed for `core.hello` |
+
+- Limits are advertised in `core.hello`.
+- Oversize transport frames close with `1009`.
+- `max_inflight` excess returns `core.rate_limited`.
+- Backpressure and per-stream flow control are an **open item**.
+
+---
+
+## 23. Streaming, sequencing, and replay
+
+- Each turn has a `turn_id`.
+- Each stream has a monotonically increasing `seq`.
+- Each stream ends with exactly one terminal event.
+- `core.resume` replays missed events from the bounded buffer.
+- Mutating requests MAY carry `idempotency_key` for safe retries.
+- A replay gap forces a full refresh.
+
+Replay buffer bounds and gap signaling are implemented in the Phase 2 core.
+Snapshot markers remain open.
+
+---
+
+## 24. Versioning and deprecation
+
+| Change | Version impact |
+|---|---|
+| New namespace, method, event, field, error code, or capability | Additive — stays v2 |
+| Changed frame meaning, removed method, auth change | Breaking — v3 |
+
+Rules:
+
+- Deprecations are announced in `core.hello` and the change log.
+- A deprecated method remains for at least one minor release cycle.
+- v1 is translated by the shim and is not modified.
+
+### Compatibility timeline
+
+| SoraAgent version | v1 | v2 |
+|---|---|---|
+| ≤ 0.4.2 | Supported | Core available |
+| 0.4.3 | Deprecated (removed in 0.5.0) | Default |
+| 0.5.0 | Removed | Default |
+
+---
+
+## 25. Compatibility with v1
+
+- v1 clients continue to connect through a server-side shim.
+- The shim translates v1 frames to v2 handlers and back.
+- The shim is removed after the deprecation window.
+- The v1 contract remains available in git history and in the migration document.
+
+See [protocol-v1-to-v2-mapping.md](./protocol-v1-to-v2-mapping.md).
+
+---
+
+## 26. Security considerations
+
+- TLS for every non-loopback transport.
+- Owner-only permissions for Unix sockets.
+- Scoped tokens with least privilege.
+- Signed plugin manifests and a default-deny registry.
+- No shell interpolation; commands are fixed and never client-supplied.
+- Frame-size and in-flight limits to bound resource use.
+- Audit events for pairing, updates, and plugin changes.
+
+---
+
+## 27. Open items after Phase 2
+
+1. Final capability registry and per-namespace minimums.
+2. Full JSON Schemas for every frame and fixture.
+3. Pairing object schema, token rotation, expiry, and revocation.
+4. Phase 2 done: `core.cancel`, `core.resume`, and `core.update` payloads are implemented.
+5. Phase 2 done: replay buffer bounds and gap signaling are implemented.
+6. Topic grammar for `events.subscribe`.
+7. Plugin manifest signature algorithm and trust store.
+8. Phase 2 done: generated types live in `protocol/generated/`.
+9. Phase 2 done: lazy WebSocket import and dependency tests are in place.
+10. v1 shim conformance suite.
+11. Resolved: the v2 field is `capabilities`; `features` is accepted as a v1 compatibility alias.
+
+---
+
+## 28. Change log
+
+| Date | Change |
+|---|---|
+| 2026-12-08 | Phase 0 draft skeleton created |
+| 2026-12-09 | Phase 2 core released in SoraAgent 0.4.2; open items updated |
+| 2026-12-10 | Published 2.0.0 with SoraAgent 0.4.3; v2 is the SoraDesk default; v1 deprecated for removal in 0.5.0 |
