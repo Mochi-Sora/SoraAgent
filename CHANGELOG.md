@@ -50,9 +50,9 @@ canonical specification and migration guide live in [`docs/protocol/`](docs/prot
 ### Deprecated
 
 - The v1 bridge protocol (`sora_agent.protocol`, and the v1 path in the SoraDesk
-  bridge) is deprecated as of 0.4.3. It remains supported through 0.4.x for
-  compatibility and is scheduled for removal in **0.5.0**. New integrations use
-  Sora Protocol v2.
+  bridge) is deprecated as of 0.4.3. It remained supported through 0.4.x for
+  compatibility and was removed in **0.4.4**. New integrations use Sora Protocol
+  v2.
 
 ## [0.4.2] - 2026-12-09
 
