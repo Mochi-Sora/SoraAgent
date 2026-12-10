@@ -203,7 +203,7 @@ Rules:
   profile selected by `client.product`; loopback tokens are issued with the cap
   and authenticated tokens are intersected with it.
 
-Pairing, expiry, and revocation are implemented in the Phase 2 core. Token
+Pairing, expiry, and revocation are implemented in the v2 core. Token
 rotation and refresh remain open.
 
 ### 6.4 Active
@@ -247,7 +247,7 @@ adapters.
 | `events` | Stable | Topic subscriptions and replay |
 | `plugins` | Stable | Dynamic manifest lifecycle |
 | `office` | Plugin | Provided by an enabled SoraOffice plugin |
-| `diagnostics` | Draft | Loopback-only operational data |
+| `diagnostics` | Planned | Loopback-only operational data |
 
 Rules:
 
@@ -261,18 +261,18 @@ Rules:
 
 | Method / event | Kind | Status | Notes |
 |---|---|---|---|
-| `core.hello` | request | Draft | See §6.2 |
-| `core.ping` | request | Draft | `{ts}` → `{ts, server_time}` |
-| `core.cancel` | request | Draft | Cancel a request or turn |
-| `core.resume` | request | Draft | Replay after reconnect |
-| `core.update` | request | Draft | Requires `update` scope |
-| `core.pairing.approved` | event | Draft | `{device_token}` |
-| `core.pairing.denied` | event | Draft | `{reason?}` |
-| `core.error` | event | Draft | Terminal or out-of-band error |
-| `core.updated` | event | Draft | Update progress |
+| `core.hello` | request | Stable | See §6.2 |
+| `core.ping` | request | Stable | `{ts}` → `{ts, server_time}` |
+| `core.cancel` | request | Stable | Cancel a request or turn |
+| `core.resume` | request | Stable | Replay after reconnect |
+| `core.update` | request | Stable | Requires `update` scope |
+| `core.pairing.approved` | event | Stable | `{device_token}` |
+| `core.pairing.denied` | event | Stable | `{reason?}` |
+| `core.error` | event | Stable | Terminal or out-of-band error |
+| `core.updated` | event | Planned | Update progress |
 
 The `core.cancel`, `core.resume`, `core.update`, and `core.updated` payloads are
-implemented in the Phase 2 core.
+implemented in the v2 core.
 
 ---
 
@@ -280,20 +280,20 @@ implemented in the Phase 2 core.
 
 | Method / event | Kind | Status | Notes |
 |---|---|---|---|
-| `chat.send` | request | Draft | `session_id`, `text`, `attachments?` |
+| `chat.send` | request | Stable | `session_id`, `text`, `attachments?` |
 | `chat.inject` | request | Experimental | Mid-turn steering; capability-gated |
-| `chat.interrupt` | request | Draft | `session_id`, `turn_id` |
-| `chat.approve` | request | Draft | `approval_id` |
-| `chat.deny` | request | Draft | `approval_id`, `reason?` |
-| `chat.message` | event | Draft | Complete message, authoritative |
-| `chat.delta` | event | Draft | Streaming text |
-| `chat.reasoning.delta` | event | Draft | Streaming reasoning |
-| `chat.reasoning.end` | event | Draft | Close reasoning block |
-| `chat.tool` | event | Draft | Tool lifecycle |
-| `chat.file_edit` | event | Draft | File edit lifecycle |
-| `chat.progress` | event | Draft | Ephemeral status |
-| `chat.approval` | event | Draft | Awaiting approve/deny |
-| `chat.turn.end` | event | Draft | Terminal per turn |
+| `chat.interrupt` | request | Stable | `session_id`, `turn_id` |
+| `chat.approve` | request | Stable | `approval_id` |
+| `chat.deny` | request | Stable | `approval_id`, `reason?` |
+| `chat.message` | event | Stable | Complete message, authoritative |
+| `chat.delta` | event | Stable | Streaming text |
+| `chat.reasoning.delta` | event | Stable | Streaming reasoning |
+| `chat.reasoning.end` | event | Stable | Close reasoning block |
+| `chat.tool` | event | Stable | Tool lifecycle |
+| `chat.file_edit` | event | Stable | File edit lifecycle |
+| `chat.progress` | event | Stable | Ephemeral status |
+| `chat.approval` | event | Stable | Awaiting approve/deny |
+| `chat.turn.end` | event | Stable | Terminal per turn |
 
 Streaming rules:
 
@@ -311,9 +311,9 @@ Streaming rules:
 
 | Method / event | Kind | Status | Notes |
 |---|---|---|---|
-| `sessions.list` | request | Draft | Paged |
-| `sessions.history` | request | Draft | Paged |
-| `sessions.updated` | event | Draft | Live session list updates |
+| `sessions.list` | request | Stable | Paged |
+| `sessions.history` | request | Stable | Paged |
+| `sessions.updated` | event | Stable | Live session list updates |
 
 **Open item:** `SessionMeta` and `HistoryMessage` schemas.
 
@@ -323,7 +323,7 @@ Streaming rules:
 
 | Method / event | Kind | Status | Notes |
 |---|---|---|---|
-| `memory.stats` | request | Draft | Diagnostics and byte counts |
+| `memory.stats` | request | Stable | Diagnostics and byte counts |
 | `memory.search` | request | Experimental | Read-only search; scope `memory:read` |
 
 **Open item:** decide whether `memory.search` ships in v2.0 or later.
@@ -334,7 +334,7 @@ Streaming rules:
 
 | Method / event | Kind | Status | Notes |
 |---|---|---|---|
-| `calendar.list` | request | Draft | Read-only; ISO-8601 pass-through |
+| `calendar.list` | request | Stable | Read-only; ISO-8601 pass-through |
 
 **Open item:** decide whether date-range filters are added.
 
@@ -344,8 +344,8 @@ Streaming rules:
 
 | Method / event | Kind | Status | Notes |
 |---|---|---|---|
-| `media.upload` | request | Draft | Base64 payload, idempotency key optional |
-| `media.fetch` | request | Draft | Whole file in one frame |
+| `media.upload` | request | Stable | Base64 payload, idempotency key optional |
+| `media.fetch` | request | Stable | Whole file in one frame |
 
 **Open item:** size limits, TTL, ownership, and `details.limit_bytes`.
 
@@ -355,10 +355,10 @@ Streaming rules:
 
 | Method / event | Kind | Status | Notes |
 |---|---|---|---|
-| `specialists.list` | request | Draft | |
-| `specialists.set_status` | request | Draft | active / paused |
-| `specialists.delete` | request | Draft | |
-| `specialists.promote` | request | Draft | Clears provisional marker |
+| `specialists.list` | request | Stable | |
+| `specialists.set_status` | request | Stable | active / paused |
+| `specialists.delete` | request | Stable | |
+| `specialists.promote` | request | Stable | Clears provisional marker |
 
 **Open item:** rename the record `version` field to avoid confusion with the
 protocol version.
@@ -369,9 +369,9 @@ protocol version.
 
 | Method / event | Kind | Status | Notes |
 |---|---|---|---|
-| `events.subscribe` | request | Draft | `topics`, `filter?`, `since?`; scope `observe` |
-| `events.unsubscribe` | request | Draft | `subscription_id` |
-| `events.replay` | request | Draft | `topics?`, `since`; scope `observe` |
+| `events.subscribe` | request | Stable | `topics`, `filter?`, `since?`; scope `observe` |
+| `events.unsubscribe` | request | Stable | `subscription_id` |
+| `events.replay` | request | Stable | `topics?`, `since`; scope `observe` |
 
 Rules:
 
@@ -397,10 +397,10 @@ Rules:
 
 | Method | Scope | Status | Notes |
 |---|---|---|---|
-| `plugins.list` | `plugins` | Draft | Registered manifests and enabled state |
-| `plugins.health` | `plugins` | Draft | Enabled, signed, and transport readiness |
-| `plugins.enable` | `admin` | Draft | Registers declared methods |
-| `plugins.disable` | `admin` | Draft | Removes declared methods |
+| `plugins.list` | `plugins` | Stable | Registered manifests and enabled state |
+| `plugins.health` | `plugins` | Stable | Enabled, signed, and transport readiness |
+| `plugins.enable` | `admin` | Stable | Registers declared methods |
+| `plugins.disable` | `admin` | Stable | Removes declared methods |
 
 Manifest shape (validated by `PluginManifest` and
 `protocol/schema/v2/plugins.json`):
@@ -521,7 +521,7 @@ and rotation remain open.
 - Mutating requests MAY carry `idempotency_key` for safe retries.
 - A replay gap forces a full refresh.
 
-Replay buffer bounds and gap signaling are implemented in the Phase 2 core.
+Replay buffer bounds and gap signaling are implemented in the v2 core.
 Snapshot markers remain open.
 
 ---
