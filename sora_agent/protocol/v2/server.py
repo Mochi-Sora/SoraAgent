@@ -593,7 +593,7 @@ class ProtocolServer:
         if record is None:
             challenge = self.tokens.request_pairing(
                 str(session.client.get("name") or "unknown"),
-                DEFAULT_PAIRING_SCOPES & cap,
+                (DEFAULT_PAIRING_SCOPES & cap) or cap,
             )
             session.pending_code = challenge.code
             session.authenticated = False

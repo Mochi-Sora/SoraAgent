@@ -503,6 +503,23 @@ def test_product_profile_caps_scopes_and_limits() -> None:
     assert _error_code(frames, "c-1") == ERROR_UNAUTHORIZED
 
 
+def test_product_profile_remote_pairing_uses_the_cap() -> None:
+    server = _server(
+        trust_loopback=False,
+        products={"soraavatar": ProductProfile(scopes=frozenset({SCOPE_OBSERVE}))},
+    )
+    session = server.new_session(loopback=False)
+    frames = asyncio.run(server.process(session, _hello(product="soraavatar")))
+    result = _response(frames, "h-1")["result"]
+    assert result["auth"]["paired"] is False
+
+    code = result["auth"]["pairing"]["code"]
+    record = server.approve_pairing(code)
+    assert record.scopes == frozenset({SCOPE_OBSERVE})
+    assert session.authenticated is True
+    assert session.scopes == frozenset({SCOPE_OBSERVE})
+
+
 def test_product_profile_does_not_leak_to_other_products() -> None:
     server = _server(
         products={"soraavatar": ProductProfile(scopes=frozenset({SCOPE_OBSERVE}))}
