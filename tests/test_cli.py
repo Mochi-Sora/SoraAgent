@@ -56,6 +56,48 @@ def test_help_lists_the_primary_commands():
         assert name in result.stdout
 
 
+def test_typer_callbacks_avoid_pep604_unions():
+    """Typer resolves command annotations with ``get_type_hints`` at runtime.
+
+    ``from __future__ import annotations`` only defers the syntax check; on
+    Python 3.9 ``get_type_hints`` still evaluates the annotation and PEP 604
+    unions (``str | None``) raise ``TypeError``. The advertised floor is 3.9,
+    so command callbacks must use ``Optional[...]`` / ``Union[...]``.
+    """
+
+    def iter_callbacks(application):
+        stack = [application]
+        seen = set()
+        while stack:
+            current = stack.pop()
+            if id(current) in seen:
+                continue
+            seen.add(id(current))
+            callback = getattr(current, "registered_callback", None)
+            if callback is not None and callback.callback is not None:
+                yield callback.callback
+            for command in getattr(current, "registered_commands", []):
+                if command.callback is not None:
+                    yield command.callback
+            for group in getattr(current, "registered_groups", []):
+                sub = getattr(group, "typer", None)
+                if sub is not None:
+                    stack.append(sub)
+
+    offenders = {}
+    for callback in iter_callbacks(app):
+        for name, annotation in getattr(callback, "__annotations__", {}).items():
+            text = annotation if isinstance(annotation, str) else str(annotation)
+            if "|" in text:
+                label = f"{callback.__module__}.{callback.__qualname__}:{name}"
+                offenders[label] = text
+
+    assert not offenders, (
+        "Use Optional/Union in Typer callbacks; PEP 604 unions break "
+        f"typing.get_type_hints on Python 3.9: {offenders}"
+    )
+
+
 # ---------------------------------------------------------------------------
 # config get/set/unset
 # ---------------------------------------------------------------------------

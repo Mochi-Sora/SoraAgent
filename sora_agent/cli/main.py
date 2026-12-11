@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
-from typing import Any
+from typing import Any, Optional
 
 import typer
 
@@ -171,13 +171,18 @@ def update(
         "-v",
         help="Release tag or branch to install (latest, main, v0.2.0).",
     ),
-    extras: str | None = typer.Option(
+    # Typer calls typing.get_type_hints() on command callbacks, which evaluates
+    # these annotations at runtime. PEP 604 unions (``str | None``) only became
+    # valid then in Python 3.10, so keep ``Optional`` for the advertised 3.9
+    # floor. ``from __future__ import annotations`` defers the syntax check but
+    # does not make ``get_type_hints`` work on 3.9.
+    extras: Optional[str] = typer.Option(  # noqa: UP045
         None,
         "--extras",
         "-e",
         help="Comma-separated extras, or 'none' for the core only.",
     ),
-    repo: str | None = typer.Option(
+    repo: Optional[str] = typer.Option(  # noqa: UP045
         None,
         "--repo",
         help="GitHub repository to update from (owner/name).",

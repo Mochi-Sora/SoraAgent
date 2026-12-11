@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from typing import Annotated, Any, Literal, Protocol
+from typing import Annotated, Any, Literal, Optional, Protocol
 
 from ..tools import Tool, ToolRegistry
 
@@ -151,8 +151,10 @@ def register_planning_tools(
             Literal["list", "add", "complete", "remove", "clear"],
             "Task-list action",
         ] = "list",
-        items: Annotated[list[str] | None, "Task text(s) to add"] = None,
-        ids: Annotated[list[int] | None, "Task ids to complete or remove"] = None,
+        # Tool schemas are built with get_type_hints() at runtime; PEP 604
+        # unions are invalid there on Python 3.9, so keep Optional. noqa: UP045
+        items: Annotated[Optional[list[str]], "Task text(s) to add"] = None,  # noqa: UP045
+        ids: Annotated[Optional[list[int]], "Task ids to complete or remove"] = None,  # noqa: UP045
     ) -> str:
         item_values = list(items or [])
         id_values = list(ids or [])
