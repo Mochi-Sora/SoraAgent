@@ -6,6 +6,24 @@ Versions before 0.2.0 were development builds: they were not tagged or published
 as GitHub releases, so the 0.1.x entries below are history rather than
 installable tags.
 
+## [0.4.5] - 2026-12-11
+
+### Added
+
+- Both setup paths (**Recommended** and **Advanced**) now include a SoraDesk
+  bridge step. It detects the installed bridge, offers to upgrade it to the
+  matching 0.3.0 release, installs it from the pinned SoraDesk tag (git, with an
+  archive fallback), links `sora-desktop` into `~/.local/bin`, and starts it.
+- The one-line installers accept `--with-bridge` and `--no-bridge`, and the
+  `SORA_BRIDGE=install|start|skip` environment variable, to pre-answer the
+  bridge step.
+- The setup review and next-steps screens show the bridge version and state.
+
+### Changed
+
+- The bridge is offered independently of the chat channel, so SoraDesk works
+  alongside Telegram or any other channel.
+
 ## [0.4.4] - 2026-12-10
 
 ### Removed

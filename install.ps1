@@ -5,7 +5,9 @@
 .DESCRIPTION
     Installs SoraAgent into an isolated virtual environment, puts the sora,
     sora-gateway, and sora-memory commands on your PATH, and launches the
-    Recommended or Advanced setup wizard. Use -NoSetup for install-only.
+    Recommended or Advanced setup wizard. Both setup paths offer to install and
+    start the SoraDesk bridge. Use -NoSetup for install-only, -WithBridge or
+    -NoBridge to pre-answer the bridge step.
     Run `sora update` to upgrade. Requires Python 3.9 or newer.
 
 .EXAMPLE
@@ -35,6 +37,7 @@
     $Version = if ($env:SORA_VERSION) { $env:SORA_VERSION } else { "latest" }
     $Extras = if ($null -ne $env:SORA_EXTRAS) { $env:SORA_EXTRAS } else { $DefaultExtras }
     $Mode = $env:SORA_MODE
+    $Bridge = $env:SORA_BRIDGE
     $Source = $env:SORA_SOURCE
     $InstallDir = $env:SORA_INSTALL_DIR
     $BinDir = $env:SORA_BIN_DIR
@@ -82,6 +85,8 @@
                 break
             }
             '^(--?no-setup)$' { $NoSetup = $true; break }
+            '^(--?with-bridge)$' { $Bridge = "install"; break }
+            '^(--?no-bridge)$' { $Bridge = "skip"; break }
             '^(--?source)$' {
                 $Source = Get-OptionValue -Option $option -InlineValue $inline -Index $i -Arguments $argList
                 if (-not $inline) { $i++ }
@@ -151,6 +156,8 @@ Options:
                      or "none" for the dependency-free core
                      (default: $DefaultExtras)
   -Mode MODE         Start setup after installing: recommended or advanced
+  -WithBridge        Install and start the SoraDesk bridge without asking
+  -NoBridge          Skip the SoraDesk bridge step
   -NoSetup           Install only; do not launch the setup wizard
   -Source PATH       Install from a local checkout instead of GitHub
   -InstallDir DIR    Install root (default: $InstallDir)
@@ -162,7 +169,7 @@ Options:
 
 Environment variables:
   SORA_VERSION, SORA_EXTRAS, SORA_MODE, SORA_SOURCE, SORA_INSTALL_DIR,
-  SORA_BIN_DIR, SORA_PYTHON, SORA_REPO
+  SORA_BIN_DIR, SORA_PYTHON, SORA_REPO, SORA_BRIDGE
 
 Examples:
   irm .../install.ps1 | iex
@@ -333,6 +340,10 @@ Examples:
     if ($Mode -and $Mode -notin @("recommended", "advanced")) {
         throw "-Mode must be 'recommended' or 'advanced'"
     }
+    if ($Bridge) { $Bridge = ([string]$Bridge).Trim().ToLowerInvariant() }
+    if ($Bridge -and $Bridge -notin @("install", "start", "skip")) {
+        throw "SORA_BRIDGE must be 'install', 'start', or 'skip'"
+    }
     $ModeExplicit = [bool]$Mode
     if ($ModeExplicit -and -not $NoSetup) {
         $modeExtras = @()
@@ -499,6 +510,7 @@ Examples:
                 Write-Host ""
                 Write-Host "Starting $Mode setup..."
                 Write-Host ""
+                if ($Bridge) { $env:SORA_BRIDGE = $Bridge }
                 & $venvPython -m sora_agent.cli setup --mode $Mode
                 if ($LASTEXITCODE -ne 0) {
                     Write-Warn "setup did not finish; run: sora setup --mode $Mode"

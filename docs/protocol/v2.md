@@ -171,7 +171,7 @@ Result:
   "id": "h-1",
   "ok": true,
   "result": {
-    "server": {"name": "SoraAgent", "version": "0.4.4", "adapter": "sora-desktop", "adapter_version": "0.3.0"},
+    "server": {"name": "SoraAgent", "version": "0.4.5", "adapter": "sora-desktop", "adapter_version": "0.3.0"},
     "protocol": 2,
     "namespaces": ["core", "chat", "sessions", "memory", "calendar", "media", "specialists", "events"],
     "capabilities": ["chat.streaming", "specialists", "core.update"],

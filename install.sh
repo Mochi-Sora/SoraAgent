@@ -5,8 +5,10 @@
 #
 # Installs SoraAgent into an isolated virtual environment, puts the `sora`,
 # `sora-gateway`, and `sora-memory` commands on your PATH, and launches the
-# Recommended or Advanced setup wizard. Use --no-setup for install-only. Run
-# `sora update` to upgrade. Requires Python 3.9 or newer.
+# Recommended or Advanced setup wizard. Both setup paths offer to install and
+# start the SoraDesk bridge. Use --no-setup for install-only, --with-bridge or
+# --no-bridge to pre-answer the bridge step. Run `sora update` to upgrade.
+# Requires Python 3.9 or newer.
 set -euo pipefail
 
 REPO="${SORA_REPO:-Mochi-Sora/SoraAgent}"
@@ -16,6 +18,7 @@ DEFAULT_EXTRAS="openai,memory,cli,files"
 VERSION="${SORA_VERSION:-latest}"
 EXTRAS="${SORA_EXTRAS-$DEFAULT_EXTRAS}"
 MODE="${SORA_MODE:-}"
+BRIDGE="${SORA_BRIDGE:-}"
 SOURCE="${SORA_SOURCE:-}"
 INSTALL_DIR="${SORA_INSTALL_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/sora-agent}"
 BIN_DIR="${SORA_BIN_DIR:-$HOME/.local/bin}"
@@ -39,6 +42,8 @@ Options:
                           or "none" for the dependency-free core
                           (default: $DEFAULT_EXTRAS)
   -m, --mode MODE         Start setup after installing: recommended or advanced
+      --with-bridge       Install and start the SoraDesk bridge without asking
+      --no-bridge         Skip the SoraDesk bridge step
       --no-setup          Install only; do not launch the setup wizard
       --source PATH       Install from a local checkout instead of GitHub
       --install-dir DIR   Install root (default: $INSTALL_DIR)
@@ -50,7 +55,7 @@ Options:
 
 Environment variables:
   SORA_VERSION, SORA_EXTRAS, SORA_MODE, SORA_SOURCE, SORA_INSTALL_DIR,
-  SORA_BIN_DIR, SORA_PYTHON, SORA_REPO
+  SORA_BIN_DIR, SORA_PYTHON, SORA_REPO, SORA_BRIDGE
 
 Examples:
   curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/main/install.sh | bash
@@ -184,6 +189,14 @@ while [ "$#" -gt 0 ]; do
             MODE=${1#*=}
             shift
             ;;
+        --with-bridge)
+            BRIDGE="install"
+            shift
+            ;;
+        --no-bridge)
+            BRIDGE="skip"
+            shift
+            ;;
         --no-setup)
             NO_SETUP=1
             shift
@@ -259,6 +272,11 @@ MODE=$(printf '%s' "$MODE" | tr '[:upper:]' '[:lower:]')
 case "$MODE" in
     ""|recommended|advanced) ;;
     *) die "--mode must be 'recommended' or 'advanced'" ;;
+esac
+BRIDGE=$(printf '%s' "$BRIDGE" | tr '[:upper:]' '[:lower:]')
+case "$BRIDGE" in
+    ""|install|start|skip) ;;
+    *) die "SORA_BRIDGE must be 'install', 'start', or 'skip'" ;;
 esac
 MODE_EXPLICIT=0
 if [ -n "$MODE" ]; then
@@ -549,6 +567,9 @@ else
             esac
         fi
         printf '\nStarting %s setup...\n\n' "$MODE"
+        if [ -n "$BRIDGE" ]; then
+            export SORA_BRIDGE="$BRIDGE"
+        fi
         if ! "$VENV_DIR/bin/sora" setup --mode "$MODE" <&3; then
             warn "setup did not finish; run: $VENV_DIR/bin/sora setup --mode $MODE"
         fi

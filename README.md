@@ -150,24 +150,32 @@ No model key yet? Choose the offline mock provider in setup and try the full loo
 **macOS / Linux**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.4.4/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.4.5/install.sh | bash
 ```
 
 **Windows (PowerShell)**
 
 ```powershell
-irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.4.4/install.ps1 | iex
+irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.4.5/install.ps1 | iex
 ```
 
 Windows PowerShell 5.1 or newer; installs per-user, no Administrator shell required. The installer needs Python **3.9+** already available and downloads the latest
 release (falling back to `main` when no release exists). It installs SoraAgent
 into an isolated virtual environment, adds the command directory to your PATH,
-verifies all console scripts, and then launches the setup wizard directly. The
-channel step lists Telegram, Discord, Slack, WhatsApp Cloud API, Microsoft Teams,
-Signal, Google Chat, Matrix, Feishu/Lark, iMessage, and **Desktop app
-(SoraDesk)**. Choosing Desktop starts the local `sora-desktop` bridge when it is
-installed and prints the address SoraDesk should connect to. On a terminal it
-offers the same two paths as `sora setup`:
+verifies all console scripts, and then launches the setup wizard directly. Both
+**Recommended Setup** and **Advanced Setup** include a **SoraDesk bridge** step:
+it can install the matching `sora-desktop` bridge (0.3.0) into the same
+environment, create a `sora-desktop` command in `~/.local/bin`, and start it. The
+channel step is separate from the bridge step, so SoraDesk can be used alongside
+Telegram or any other channel. Pass `--with-bridge` or `--no-bridge` (or set
+`SORA_BRIDGE=install|skip`) to pre-answer the bridge prompt, for example:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.4.5/install.sh \
+  | bash -s -- --mode recommended --with-bridge
+```
+
+The wizard offers the same two paths as `sora setup`:
 
 - **Recommended Setup** — everything on, tuned for daily use.
 - **Advanced Setup** — every optional subsystem starts off, with explicit
