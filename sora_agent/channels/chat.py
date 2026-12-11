@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from ..agent import MEMORY_POLICY, TOOLS_POLICY, agent_policy
+from ..agent import static_prompt
 from ..approval import ApprovalGate
 from ..calendar import register_calendar_tools, resolve_calendar
 from ..clock import wrap_clock
@@ -30,7 +30,7 @@ from ..state import StateConfig, StateManager, state_session_id
 from ..state_provider import StatefulProvider
 from ..tool_search import FIND_TOOLS_NAME
 from ..tools import ToolRegistry
-from ..untrusted import UNTRUSTED_POLICY, wrap_untrusted
+from ..untrusted import wrap_untrusted
 from .approval import ApprovalBroker
 from .sessions import SessionStore
 from .types import (
@@ -560,10 +560,7 @@ class ChatHandler:
             self._history[key] = messages
 
     def _prompt(self) -> str:
-        prompt = self.system_prompt + agent_policy() + TOOLS_POLICY + UNTRUSTED_POLICY
-        if self.memory_tool is not None:
-            prompt += MEMORY_POLICY
-        return prompt
+        return static_prompt(self.system_prompt, memory=self.memory_tool is not None)
 
     def _fit_context(
         self,

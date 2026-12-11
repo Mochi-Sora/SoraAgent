@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from datetime import time as clock_time
 from typing import Any
 
@@ -25,7 +25,7 @@ def scheduled_for(day: datetime, hour: int) -> datetime:
     return datetime.combine(
         day.date(),
         clock_time(hour=max(0, min(23, int(hour)))),
-        tzinfo=timezone.utc,
+        tzinfo=UTC,
     )
 
 
@@ -53,7 +53,7 @@ class DreamScheduler:
     ) -> None:
         self.dream = dream
         self.config = config
-        self.clock = clock or (lambda: datetime.now(timezone.utc))
+        self.clock = clock or (lambda: datetime.now(UTC))
         self.has_pending = has_pending
         self.log = logger or logging.getLogger("sora_agent.memory")
         self._stop = threading.Event()
@@ -118,5 +118,5 @@ class DreamScheduler:
 
 def _as_utc(value: datetime) -> datetime:
     if value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc)
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)

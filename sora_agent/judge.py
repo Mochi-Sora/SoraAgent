@@ -24,7 +24,7 @@ import logging
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -136,7 +136,7 @@ def save_calibration(path: Path, calibration: Calibration) -> None:
                 "recall_bad": calibration.recall_bad,
                 "sample_size": calibration.sample_size,
                 "updated_at": calibration.updated_at
-                or datetime.now(timezone.utc).isoformat(),
+                or datetime.now(UTC).isoformat(),
             },
             indent=2,
         ),

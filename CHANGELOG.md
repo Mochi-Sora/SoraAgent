@@ -6,6 +6,24 @@ Versions before 0.2.0 were development builds: they were not tagged or published
 as GitHub releases, so the 0.1.x entries below are history rather than
 installable tags.
 
+## [0.5.0] - Unreleased
+
+### Changed
+
+- **Python 3.11 or newer is now required.** Python 3.10 reached end of life;
+  the async channel runtimes, the v2 protocol session, and the SoraDesk bridge
+  rely on 3.11 behavior. The installers, `pyproject.toml`, and docs now enforce
+  3.11, and `python3.10` is no longer considered a usable interpreter.
+- Backup and sidecar checksums use `hashlib.file_digest` instead of manual chunk
+  loops.
+
+### Fixed
+
+- `delegate_task` runs its parallel goals concurrently when approval is off,
+  preserving result order and isolating per-goal errors.
+- `ChannelManager` no longer leaks one `asyncio.Lock` per session key.
+- `UnavailableSpecialistRunner` matches the `SpecialistRunner` signature.
+
 ## [0.4.8] - 2026-12-11
 
 ### Changed

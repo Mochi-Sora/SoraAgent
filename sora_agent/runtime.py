@@ -78,8 +78,6 @@ class AgentRuntime:
         run_registry.add(FindToolsTool(gate))
 
         required = str(request.required_first_tool or "").strip()
-        if not required and memory_name and run_registry.has(memory_name):
-            required = memory_name
 
         executor = ToolExecutor(
             registry=run_registry,

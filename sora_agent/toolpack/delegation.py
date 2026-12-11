@@ -7,6 +7,7 @@ provider or share the parent conversation.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from typing import Annotated, Any, Protocol
 
 from ..tools import Tool, ToolRegistry
@@ -39,9 +40,18 @@ def register_delegation_tools(
     config: Any,
     *,
     delegate_runner: DelegateRunner | None = None,
+    parallel: bool = False,
+    max_parallel: int = 4,
 ) -> list[Tool]:
     runtime = DelegationRuntime(delegate_runner)
     added: list[Tool] = []
+    workers_cap = max(1, min(int(max_parallel), 4))
+
+    def _run_goal(item: str) -> str:
+        try:
+            return runtime.run(item)
+        except Exception as exc:  # noqa: BLE001 - a child failure is data
+            return f"error: subagent failed: {exc}"
 
     def delegate_task(
         goal: Annotated[str, "A self-contained goal for one subagent"] = "",
@@ -55,13 +65,20 @@ def register_delegation_tools(
         if not goals:
             return "error: provide goal or tasks"
         goals = goals[:4]
-        lines = []
-        for index, item in enumerate(goals, 1):
-            try:
-                result = runtime.run(item)
-            except Exception as exc:  # noqa: BLE001 - a child failure is data
-                result = f"error: subagent failed: {exc}"
-            lines.append(f"Subagent {index}: {item}\n{result}")
+        if parallel and len(goals) > 1:
+            with ThreadPoolExecutor(
+                max_workers=min(workers_cap, len(goals)),
+                thread_name_prefix="sora-delegate",
+            ) as pool:
+                results = list(pool.map(_run_goal, goals))
+        else:
+            results = [_run_goal(item) for item in goals]
+        lines = [
+            f"Subagent {index}: {item}\n{result}"
+            for index, (item, result) in enumerate(
+                zip(goals, results, strict=True), 1
+            )
+        ]
         return "\n\n".join(lines)
 
     definition = Tool(

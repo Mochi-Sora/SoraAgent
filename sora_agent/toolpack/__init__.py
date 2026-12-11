@@ -60,6 +60,8 @@ def register_core_tools(
     max_agents: int = 20,
     max_per_day: int = 3,
     enable_specialists: bool = True,
+    delegation_parallel: bool = False,
+    delegation_max_parallel: int = 4,
 ) -> list[Tool]:
     """Register the core tool pack on ``registry`` and return what was added.
 
@@ -75,7 +77,13 @@ def register_core_tools(
     added.extend(register_planning_tools(registry, pack, clarify_gate=clarify_gate))
     added.extend(register_execution_tools(registry, pack))
     added.extend(
-        register_delegation_tools(registry, pack, delegate_runner=delegate_runner)
+        register_delegation_tools(
+            registry,
+            pack,
+            delegate_runner=delegate_runner,
+            parallel=delegation_parallel,
+            max_parallel=delegation_max_parallel,
+        )
     )
     if enable_specialists:
         added.extend(

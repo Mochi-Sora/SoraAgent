@@ -18,7 +18,7 @@ import sys
 import urllib.error
 import urllib.request
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from .. import __version__
@@ -1962,7 +1962,7 @@ def _fetch_bot_username(
 def _finish(
     settings: Settings, secrets: dict[str, str], *, start_bridge: bool = True
 ) -> None:
-    settings.setup.completed_at = datetime.now(timezone.utc).isoformat(
+    settings.setup.completed_at = datetime.now(UTC).isoformat(
         timespec="seconds"
     )
     ui.blank()

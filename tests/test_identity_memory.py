@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -40,7 +40,7 @@ class FakeBackend:
             "content": payload.get("content", ""),
             "metadata": dict(payload.get("metadata") or {}),
             "importance": float(payload.get("importance") or 0.0),
-            "created_at": datetime.now(timezone.utc).isoformat(),
+            "created_at": datetime.now(UTC).isoformat(),
         }
         self.memories[memory_id] = record
         return {"memory": record}
@@ -105,7 +105,7 @@ def test_day_buffer_is_redacted_against_the_profile(tmp_path: Path) -> None:
     assert hook.daily.count() == 0
 
     hook.after_run(SimpleNamespace(proposal="The task is complete."))
-    today = datetime.now(timezone.utc).date()
+    today = datetime.now(UTC).date()
     rows = hook.daily.read_day(today)
     assert [row["role"] for row in rows] == ["user", "assistant"]
     assert_no_profile_facts(rows[0]["content"])
@@ -140,7 +140,7 @@ def test_identity_edit_applies_before_the_user_message_is_stored(
     assert user_content is not None
     assert "- Name: Jaden" in user_content
 
-    rows = hook.daily.read_day(datetime.now(timezone.utc).date())
+    rows = hook.daily.read_day(datetime.now(UTC).date())
     assert [row["role"] for row in rows] == ["user", "assistant"]
     for row in rows:
         assert_no_profile_facts(row["content"])
@@ -160,7 +160,7 @@ def test_memory_persists_only_the_final_answer(tmp_path: Path) -> None:
         )
     )
 
-    rows = hook.daily.read_day(datetime.now(timezone.utc).date())
+    rows = hook.daily.read_day(datetime.now(UTC).date())
     assert [row["role"] for row in rows] == ["user", "assistant"]
     assert rows[1]["content"] == "PO-1234 is open."
     assert "ACTION:" not in rows[1]["content"]
@@ -201,7 +201,7 @@ def test_memory_stores_reasoning_but_not_action_lines(tmp_path: Path) -> None:
         )
     )
 
-    rows = hook.daily.read_day(datetime.now(timezone.utc).date())
+    rows = hook.daily.read_day(datetime.now(UTC).date())
     assert [row["role"] for row in rows] == [
         "user",
         "assistant",
@@ -229,7 +229,7 @@ def test_memory_does_not_store_intermediate_action_scaffolding(
         )
     )
 
-    rows = hook.daily.read_day(datetime.now(timezone.utc).date())
+    rows = hook.daily.read_day(datetime.now(UTC).date())
     assert [row["role"] for row in rows] == ["user"]
 
 
@@ -237,7 +237,7 @@ def test_dream_redacts_legacy_daily_content_before_transfer(
     tmp_path: Path,
 ) -> None:
     store = profile_store(tmp_path)
-    yesterday = datetime.now(timezone.utc) - timedelta(days=1)
+    yesterday = datetime.now(UTC) - timedelta(days=1)
     daily = DailyStore(
         tmp_path / "memory" / "daily",
         clock=lambda: yesterday,
@@ -262,7 +262,7 @@ def test_dream_redacts_legacy_daily_content_before_transfer(
 
 def test_dream_preserves_fully_redacted_daily_rows(tmp_path: Path) -> None:
     store = profile_store(tmp_path)
-    yesterday = datetime.now(timezone.utc) - timedelta(days=1)
+    yesterday = datetime.now(UTC) - timedelta(days=1)
     daily = DailyStore(
         tmp_path / "memory" / "daily",
         clock=lambda: yesterday,
@@ -299,7 +299,7 @@ def test_recall_redacts_daily_and_longterm_profile_content(
     tmp_path: Path,
 ) -> None:
     store = profile_store(tmp_path)
-    fixed = datetime(2026, 10, 26, 12, tzinfo=timezone.utc)
+    fixed = datetime(2026, 10, 26, 12, tzinfo=UTC)
     daily = DailyStore(tmp_path / "daily", clock=lambda: fixed)
     daily.append(
         "user",
@@ -338,7 +338,7 @@ def test_recall_redacts_daily_and_longterm_profile_content(
 
 def test_recall_keeps_fully_redacted_hits_visible(tmp_path: Path) -> None:
     store = profile_store(tmp_path)
-    fixed = datetime(2026, 10, 26, 12, tzinfo=timezone.utc)
+    fixed = datetime(2026, 10, 26, 12, tzinfo=UTC)
     daily = DailyStore(tmp_path / "daily", clock=lambda: fixed)
     daily.append(
         "user",

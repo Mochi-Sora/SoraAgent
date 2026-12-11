@@ -47,6 +47,7 @@ class MemoryConfig:
     recall_top_k: int = 8
     recall_max_chars: int = 6000
     recall_retrieval_mode: str = "auto"
+    recall_daily_days: int = 7
 
     sidecar_version: str = "2.139.1"
     sidecar_sha256: str = ""
@@ -109,6 +110,11 @@ class MemoryConfig:
             object.__setattr__(self, "recall_top_k", 50)
         if self.recall_max_chars < 200:
             object.__setattr__(self, "recall_max_chars", 200)
+        object.__setattr__(
+            self,
+            "recall_daily_days",
+            max(1, min(int(self.recall_daily_days), 366)),
+        )
         if self.dream_decay <= 0 or self.dream_decay > 1:
             object.__setattr__(self, "dream_decay", 0.98)
         if not 0 <= self.dream_edge_jaccard <= 1:
@@ -267,6 +273,10 @@ class MemoryConfig:
             recall_retrieval_mode=os.getenv(
                 "SORA_MEMORY_RECALL_MODE",
                 _pick_str(raw, "retrieval_mode", "auto"),
+            ),
+            recall_daily_days=_env_int(
+                "SORA_MEMORY_RECALL_DAYS",
+                _pick_int(raw, "recall_daily_days", 7),
             ),
             sidecar_version=os.getenv(
                 "SORA_MEMORY_SIDECAR_VERSION",

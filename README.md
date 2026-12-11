@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/Mochi-Sora/SoraAgent/releases"><img src="https://img.shields.io/badge/version-0.4.8-1f6feb" alt="Version 0.4.8"></a>
-  <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.10%2B-3776ab" alt="Python 3.10+"></a>
+  <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.11%2B-3776ab" alt="Python 3.11+"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-2ea44f" alt="AGPL-3.0-only"></a>
   <a href="https://github.com/Mochi-Sora/SoraAgent-Benchmarks"><img src="https://img.shields.io/badge/live%20benchmark-86.3%2F100-6f42c1" alt="Live benchmark 86.3/100"></a>
 </p>
@@ -124,7 +124,7 @@ No model key yet? Choose the offline mock provider in setup and try the full loo
 
 ## Requirements
 
-- Python **3.10+** (declared in `pyproject.toml`; static checks target 3.10).
+- Python **3.11+** (declared in `pyproject.toml`; static checks target 3.11).
 - No mandatory third-party dependencies.
 - Optional:
   - `openai>=1.0` for the OpenAI-compatible provider (`pip install 'sora-agent[openai]'`).
@@ -159,7 +159,7 @@ curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.4.8/install
 irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.4.8/install.ps1 | iex
 ```
 
-Windows PowerShell 5.1 or newer; installs per-user, no Administrator shell required. The installer needs Python **3.10+** already available and downloads the latest
+Windows PowerShell 5.1 or newer; installs per-user, no Administrator shell required. The installer needs Python **3.11+** already available and downloads the latest
 release (falling back to `main` when no release exists). It installs SoraAgent
 into an isolated virtual environment, adds the command directory to your PATH,
 verifies all console scripts, and then launches the setup wizard directly. Both
@@ -238,7 +238,7 @@ parameters:
 | extras (`openai,memory,cli,files`, ...) or `none` | `SORA_EXTRAS` | `openai,memory,cli,files` |
 | install root | `SORA_INSTALL_DIR` | `~/.local/share/sora-agent` (`%LOCALAPPDATA%\SoraAgent` on Windows) |
 | command directory | `SORA_BIN_DIR` | `~/.local/bin` (`<install root>\bin` on Windows) |
-| Python executable | `SORA_PYTHON` | first Python 3.10+ found |
+| Python executable | `SORA_PYTHON` | first Python 3.11+ found |
 | local source checkout | `SORA_SOURCE` | — |
 | fork/repository | `SORA_REPO` | `Mochi-Sora/SoraAgent` |
 
@@ -1903,7 +1903,7 @@ SoraAgent/
 ├── install.sh                  # one-line installer for macOS/Linux
 ├── install.ps1                 # one-line installer for Windows
 ├── pyproject.toml              # packaging, extras, console scripts
-├── pyrightconfig.json          # pyright in standard mode, Python 3.10
+├── pyrightconfig.json          # pyright in standard mode, Python 3.11
 ├── LICENSE                     # AGPL-3.0-only
 ├── README.md
 ├── CHANGELOG.md
@@ -1964,7 +1964,7 @@ python -m venv .venv && source .venv/bin/activate
 pip install -e ".[openai,memory,cli,files,dev]"
 
 pytest                          # 888 tests
-pyright                         # static checks, standard mode (Python 3.10; install separately)
+pyright                         # static checks, standard mode (Python 3.11; install separately)
 ```
 
 Notes for contributors:

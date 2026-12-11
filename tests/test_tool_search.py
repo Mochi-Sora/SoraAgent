@@ -461,7 +461,7 @@ def test_agent_prompt_mentions_discovery_and_recall() -> None:
     prompt = provider.calls[0][0].content
     assert "find_tools" in prompt
     assert "memory_recall" in prompt
-    assert "first action" in prompt
+    assert "Skip recall" in prompt
 
 
 def test_agent_without_memory_has_no_recall_requirement_or_prompt() -> None:
@@ -522,7 +522,6 @@ def test_agent_prompt_includes_the_agent_md_framework_primer() -> None:
     assert agent_policy().strip() in prompt
     assert "## Agent framework" in prompt
     assert "USER.md" in prompt
-    assert "short-term verbatim" in prompt
     assert "`find_tools`" in prompt
 
 
@@ -539,14 +538,8 @@ def test_agent_does_not_wrap_provider_with_forced_recall() -> None:
     assert agent.provider is provider
 
 
-def test_agent_rejects_direct_answer_and_stops_after_two_corrections() -> None:
-    provider = RecordingProvider(
-        [
-            ModelTurn(text="I can answer without memory."),
-            ModelTurn(text="Really, no memory needed."),
-            ModelTurn(text="Still answering directly."),
-        ]
-    )
+def test_agent_answers_without_recall_by_default() -> None:
+    provider = RecordingProvider([ModelTurn(text="I can answer without memory.")])
     agent = Agent(
         provider=provider,
         registry=order_registry(),
@@ -557,19 +550,16 @@ def test_agent_rejects_direct_answer_and_stops_after_two_corrections() -> None:
 
     result = agent.run("Check PO-1.")
 
-    assert result.stop_reason == "memory_recall_required"
-    assert result.final_answer == ""
-    assert len(result.steps) == 3
-    assert len(provider.calls) == 3
-    for call in provider.calls[1:]:
-        assert strip_clock(call)[-1].role == "user"
-        assert "first action must be `memory_recall`" in strip_clock(call)[-1].content
+    assert result.stop_reason == "completed"
+    assert result.final_answer == "I can answer without memory."
+    assert len(provider.calls) == 1
     assert all(step.tools[:1] == ["memory_recall"] for step in result.steps)
 
 
-def test_agent_skips_wrong_first_tool_then_retries_recall() -> None:
+def test_runner_skips_wrong_first_tool_then_retries_recall() -> None:
     called: list[str] = []
-    registry = order_registry()
+    registry = ToolRegistry()
+    registry.add(Tool(lambda query="": "memory", "memory_recall", "Recall."))
     registry.add(
         Tool(
             lambda order_id: called.append(order_id) or "looked up",
@@ -600,34 +590,33 @@ def test_agent_skips_wrong_first_tool_then_retries_recall() -> None:
             ModelTurn(text="Done."),
         ]
     )
-    agent = Agent(
-        provider=provider,
-        registry=registry,
-        memory=FakeMemory(),
-        identity=False,
-    )
 
-    result = agent.run("Check PO-1.")
+    run = Runner(provider, ToolExecutor(registry)).run(
+        RunSpec(
+            messages=[Message("user", "Go")],
+            tools=registry.all(),
+            required_first_tool="memory_recall",
+        )
+    )
 
     assert called == []
-    assert result.stop_reason == "completed"
-    assert result.steps[0].results[0].executed is False
-    assert result.steps[0].results[0].skipped is True
+    assert run.stop_reason == "completed"
+    assert run.steps[0].results[0].executed is False
+    assert run.steps[0].results[0].skipped is True
     assert "first action must be `memory_recall`" in (
-        result.steps[0].results[0].content
+        run.steps[0].results[0].content
     )
-    assert result.steps[1].results[0].executed is True
-    assert result.action == "memory_recall"
+    assert run.steps[1].results[0].executed is True
 
 
-def test_agent_executes_recall_and_skips_other_calls_in_the_same_turn() -> None:
+def test_agent_executes_all_calls_in_a_turn_without_a_gate() -> None:
     called: list[str] = []
     registry = order_registry()
     registry.add(
         Tool(
             lambda order_id: called.append(order_id) or "looked up",
             "guarded_lookup",
-            "A tool that must wait for recall.",
+            "A tool the model chose.",
         )
     )
     provider = RecordingProvider(
@@ -641,7 +630,7 @@ def test_agent_executes_recall_and_skips_other_calls_in_the_same_turn() -> None:
                         arguments={"query": "PO-1"},
                     ),
                     ToolCall(
-                        id="wrong_1",
+                        id="lookup_1",
                         name="guarded_lookup",
                         arguments={"order_id": "PO-1"},
                     ),
@@ -659,17 +648,13 @@ def test_agent_executes_recall_and_skips_other_calls_in_the_same_turn() -> None:
 
     result = agent.run("Check PO-1.")
 
-    assert called == []
+    assert called == ["PO-1"]
     assert result.stop_reason == "completed"
     assert [item.call.name for item in result.steps[0].results] == [
         "memory_recall",
         "guarded_lookup",
     ]
-    assert result.steps[0].results[0].executed is True
-    assert result.steps[0].results[1].executed is False
-    assert result.steps[0].results[1].skipped is True
-    assert "must complete before other tools" in (result.steps[0].results[1].content)
-    assert result.action == "memory_recall"
+    assert all(item.executed for item in result.steps[0].results)
 
 
 def test_runner_requires_first_tool_before_a_direct_answer() -> None:
@@ -1086,3 +1071,43 @@ def test_mock_provider_discovers_without_memory() -> None:
         FIND_TOOLS_NAME,
         "lookup_order",
     ]
+
+
+def test_tool_documents_are_cached() -> None:
+    from sora_agent import tool_search
+
+    tool = Tool(lambda: None, "example", "Example tool.", aliases=("demo",))
+
+    assert tool_search._document(tool) is tool_search._document(tool)
+
+
+def test_static_prompt_is_ordered_and_cache_stable() -> None:
+    from sora_agent.agent import static_prompt
+
+    first = static_prompt("base", memory=True)
+    second = static_prompt("base", memory=True)
+
+    assert first == second
+    assert first.startswith("base")
+    assert first.index("## Agent framework") < first.index("## Tools")
+    assert first.index("## Tools") < first.index("## Untrusted content")
+    assert first.index("## Untrusted content") < first.index("## Memory")
+    assert "CURRENT TIME" not in first
+    assert "## Session state" not in first
+
+
+def test_static_prompt_stays_within_budget() -> None:
+    from sora_agent.agent import static_prompt
+
+    assert len(static_prompt("", memory=True)) <= 2600
+
+
+def test_hidden_tool_catalog_is_sorted_by_name() -> None:
+    from sora_agent.tool_search import _render_catalog
+
+    zeta = Tool(lambda: None, "zeta", "Zeta tool.")
+    alpha = Tool(lambda: None, "alpha", "Alpha tool.")
+
+    catalog = _render_catalog([zeta, alpha])
+
+    assert catalog.index("alpha") < catalog.index("zeta")

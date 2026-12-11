@@ -17,7 +17,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -82,7 +82,7 @@ def _write_process(pid: int) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "pid": pid,
-        "started_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "started_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "version": __version__,
     }
     temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
@@ -290,7 +290,7 @@ def _start_gateway_locked() -> int:
     else:
         options["start_new_session"] = True
 
-    started = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    started = datetime.now(UTC).isoformat(timespec="seconds")
     try:
         with output:
             output.write(

@@ -388,7 +388,7 @@ class UnixPluginTransport:
             if not isinstance(result, Mapping):
                 raise PluginTransportError("plugin result is not an object")
             return result
-        except (asyncio.TimeoutError, json.JSONDecodeError) as exc:
+        except (TimeoutError, json.JSONDecodeError) as exc:
             raise PluginTransportError(f"plugin transport failed: {exc}") from exc
         finally:
             writer.close()

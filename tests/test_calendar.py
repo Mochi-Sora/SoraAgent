@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -32,7 +32,7 @@ from sora_agent.tool_search import (
 )
 from sora_agent.tools import ToolExecutor, ToolRegistry
 
-NOW = datetime(2026, 11, 3, 9, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 3, 9, 0, tzinfo=UTC)
 
 
 class TurnProvider:

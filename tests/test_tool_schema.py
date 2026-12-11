@@ -27,6 +27,15 @@ def test_scalar_defaults_are_emitted() -> None:
     assert schema["parameters"]["required"] == ["required"]
 
 
+def test_tool_schema_is_cached() -> None:
+    def example(required: str) -> str:
+        return required
+
+    tool = Tool(example, "example", "Example tool.")
+
+    assert tool.schema is tool.schema
+
+
 def test_literal_becomes_enum() -> None:
     def example(mode: Literal["auto", "daily"] = "auto") -> str:
         return mode

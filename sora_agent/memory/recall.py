@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from .client import MemoryBackend
 from .daily import DailyStore
 from .entities import graph_hints
+
+log = logging.getLogger(__name__)
 
 _REDACTION_MARKERS = ("[profile]", "[profile details withheld]")
 _REDACTION_NOTE = "Some results were redacted by the memory firewall."
@@ -37,6 +40,7 @@ class MemoryRecallService:
         max_chars: int = 6000,
         user_id: str = "sora",
         retrieval_mode: str = "auto",
+        daily_days: int = 7,
         redactor: Callable[[str], str] | None = None,
         session_id: str | None = None,
     ) -> None:
@@ -49,6 +53,7 @@ class MemoryRecallService:
         if mode not in {"auto", "lexical", "graph", "ppr"}:
             mode = "auto"
         self.retrieval_mode = mode
+        self.daily_days = max(1, min(int(daily_days), 366))
         self.redactor = redactor
         self.session_id = session_id
 
@@ -120,7 +125,7 @@ class MemoryRecallService:
                 for hit in self.daily.search(
                     query,
                     k=limit,
-                    days=7,
+                    days=self.daily_days,
                     session_ids=[active_session] if active_session else None,
                 ):
                     content, redacted = self._usable(hit.content)
@@ -139,7 +144,8 @@ class MemoryRecallService:
                             importance=0.6,
                         )
                     )
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                log.warning("daily memory search failed: %s", exc)
                 note = "Daily memory search was unavailable."
         if scope in {"auto", "longterm"}:
             backend = self._backend()
@@ -151,7 +157,8 @@ class MemoryRecallService:
                     active_hits, graph_hits = self._active_hits(
                         backend, query, limit, active_user
                     )
-                except Exception:  # noqa: BLE001
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("long-term memory recall failed: %s", exc)
                     if not note:
                         note = "Long-term memory was unavailable; daily results only."
         reserve = min(2, max(0, limit // 4)) if graph_hits else 0
@@ -332,7 +339,7 @@ def _merge(
     for item in items:
         maxima[item.source] = max(maxima.get(item.source, 0.0), max(0.0, item.score))
     ranked: list[tuple[float, RecallItem]] = []
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     for item in items:
         maximum = maxima.get(item.source, 0.0)
         relevance = (max(0.0, item.score) / maximum) if maximum > 0 else 0.0
@@ -362,12 +369,12 @@ def _parse_timestamp(value: Any) -> datetime | None:
     if not text:
         return None
     try:
-        moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        moment = datetime.fromisoformat(text)
     except ValueError:
         return None
     if moment.tzinfo is None:
-        return moment.replace(tzinfo=timezone.utc)
-    return moment.astimezone(timezone.utc)
+        return moment.replace(tzinfo=UTC)
+    return moment.astimezone(UTC)
 
 
 def _recency(moment: datetime | None, now: datetime) -> float:

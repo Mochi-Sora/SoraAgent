@@ -320,6 +320,33 @@ def test_auto_create_tool_is_opt_in_and_restricted(tmp_path):
     assert agent.metadata.get("provisional") is True
 
 
+def test_auto_create_rejects_write_packs(tmp_path):
+    from sora_agent.runtime_setup import build_registry
+
+    settings = desktop_settings()
+    settings.features.tools = True
+    store = _store(tmp_path)
+    registry = build_registry(
+        settings,
+        delegation_store=store,
+        allow_create=True,
+    )
+    result = registry.get("create_delegation_agent").fn(
+        name="Writer",
+        description="Writes files",
+        when="write files",
+        prompt="Write files.",
+        tools="files,research",
+    )
+
+    assert "Created provisional specialist" in result
+    assert "Rejected unsafe tools: files" in result
+    agent = store.get("writer")
+    assert agent is not None
+    assert "write_file" not in agent.resolved_tools()
+    assert "patch" not in agent.resolved_tools()
+
+
 def test_auto_create_is_disabled_by_default(tmp_path):
     from sora_agent.runtime_setup import build_registry
 

@@ -13,7 +13,7 @@ import re
 import time
 from collections.abc import Callable
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from .backup import BackupManager
@@ -48,14 +48,14 @@ class DailyConsolidator:
         self.daily = daily
         self.backup = backup or BackupManager(config, clock=clock)
         self.specialists = list(specialists or [])
-        self.clock = clock or (lambda: datetime.now(timezone.utc))
+        self.clock = clock or (lambda: datetime.now(UTC))
         self.started = 0.0
 
     def now(self) -> datetime:
         value = self.clock()
         if value.tzinfo is None:
-            return value.replace(tzinfo=timezone.utc)
-        return value.astimezone(timezone.utc)
+            return value.replace(tzinfo=UTC)
+        return value.astimezone(UTC)
 
     def run(self, dry_run: bool = False, include_today: bool = False) -> dict[str, Any]:
         self.started = time.monotonic()

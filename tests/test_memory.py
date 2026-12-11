@@ -3,10 +3,11 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import logging
 import sqlite3
 import tarfile
 import threading
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, cast
@@ -57,7 +58,7 @@ class FakeBackend:
             "content": payload.get("content", ""),
             "metadata": dict(payload.get("metadata") or {}),
             "importance": float(payload.get("importance") or 0.0),
-            "created_at": datetime.now(timezone.utc).isoformat(),
+            "created_at": datetime.now(UTC).isoformat(),
         }
         self.memories[memory_id] = record
         return {"memory": record}
@@ -102,10 +103,14 @@ def test_config_defaults_and_env(tmp_path: Path, monkeypatch) -> None:
     assert config.dream_auto is True
     assert config.dream_hour_utc == 0
     assert config.recall_retrieval_mode == "auto"
+    assert config.recall_daily_days == 7
     assert config.backup_dir == tmp_path / "memory backup"
     assert config.daily_dir == tmp_path / "memory" / "daily"
     monkeypatch.setenv("SORA_MEMORY", "0")
     assert MemoryConfig.from_env().enabled is False
+    monkeypatch.setenv("SORA_MEMORY_RECALL_DAYS", "3")
+    assert MemoryConfig.from_env().recall_daily_days == 3
+    assert MemoryConfig(recall_daily_days=0).recall_daily_days == 1
     monkeypatch.setenv("SORA_MEMORY", "1")
     monkeypatch.setenv("SORA_MEMORY_DREAM_AUTO", "0")
     monkeypatch.setenv("SORA_MEMORY_DREAM_HOUR_UTC", "5")
@@ -127,7 +132,7 @@ def test_config_clamps_invalid_dream_hour(tmp_path: Path) -> None:
 
 
 def test_daily_store_is_verbatim_and_searchable(tmp_path: Path) -> None:
-    moment = datetime(2026, 10, 26, 12, tzinfo=timezone.utc)
+    moment = datetime(2026, 10, 26, 12, tzinfo=UTC)
     store = DailyStore(tmp_path, clock=lambda: moment)
     first = store.append("user", "Please deploy the release on Friday.")
     second = store.append("assistant", "The deploy is scheduled for Friday.")
@@ -158,7 +163,7 @@ def test_backup_roundtrip_and_checksum(tmp_path: Path) -> None:
     conn.execute("INSERT INTO notes VALUES ('hello')")
     conn.commit()
     conn.close()
-    moment = datetime(2026, 10, 27, 1, tzinfo=timezone.utc)
+    moment = datetime(2026, 10, 27, 1, tzinfo=UTC)
     manager = BackupManager(config, clock=lambda: moment)
     manifest = manager.snapshot_active()
     snapshot = config.backup_dir / manifest["file"]
@@ -195,7 +200,7 @@ def test_backup_retention_keeps_daily_weekly_monthly(tmp_path: Path) -> None:
     conn.commit()
     conn.close()
     manager = BackupManager(
-        config, clock=lambda: datetime(2026, 10, 27, tzinfo=timezone.utc)
+        config, clock=lambda: datetime(2026, 10, 27, tzinfo=UTC)
     )
     for offset in range(6):
         day = date(2026, 9, 1) + timedelta(days=offset * 7)
@@ -393,7 +398,7 @@ def test_cortexdb_client_rest_and_pagination() -> None:
 
 
 def test_recall_merges_daily_and_longterm(tmp_path: Path) -> None:
-    moment = datetime(2026, 10, 26, 12, tzinfo=timezone.utc)
+    moment = datetime(2026, 10, 26, 12, tzinfo=UTC)
     daily = DailyStore(tmp_path, clock=lambda: moment)
     daily.append("user", "The deploy is on Friday.")
 
@@ -418,6 +423,45 @@ def test_recall_merges_daily_and_longterm(tmp_path: Path) -> None:
     assert "untrusted" in text
     daily_only = service.recall("deploy", scope="daily")
     assert "long-1" not in daily_only
+
+
+def test_recall_uses_configured_daily_window() -> None:
+    class RecordingDaily:
+        def __init__(self) -> None:
+            self.days: list[int] = []
+
+        def search(self, query, k=8, days=2, session_ids=None):
+            self.days.append(days)
+            return []
+
+        def pending_days(self, now=None):
+            return []
+
+    daily = RecordingDaily()
+    service = MemoryRecallService(daily, retrieval_mode="lexical", daily_days=3)
+
+    service.collect("alpha", scope="daily")
+
+    assert daily.days == [3]
+
+
+def test_recall_logs_daily_search_failure(caplog) -> None:
+    class FailingDaily:
+        def search(self, *args, **kwargs):
+            raise RuntimeError("db locked")
+
+        def pending_days(self, now=None):
+            return []
+
+    service = MemoryRecallService(FailingDaily(), retrieval_mode="lexical")
+    with caplog.at_level(logging.WARNING, logger="sora_agent.memory.recall"):
+        items, note = service.collect("alpha", scope="daily")
+
+    assert items == []
+    assert "Daily memory search was unavailable." in note
+    assert any(
+        "daily memory search failed" in record.message for record in caplog.records
+    )
 
 
 def test_entity_extraction_keeps_ids_and_proper_names() -> None:
@@ -467,7 +511,7 @@ def test_graph_hints_fall_back_without_cortexdb_tools() -> None:
 
 
 def test_dream_attaches_graph_entities_to_active_memories(tmp_path: Path) -> None:
-    moment = datetime(2026, 10, 27, 0, 0, 1, tzinfo=timezone.utc)
+    moment = datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC)
     config = config_for(tmp_path)
     config.ensure_directories()
     daily = DailyStore(config.daily_dir, clock=lambda: moment)
@@ -521,7 +565,7 @@ def test_recall_lexical_mode_skips_graph_hints(tmp_path: Path) -> None:
 
 
 def test_recall_fails_open_without_backend(tmp_path: Path) -> None:
-    moment = datetime(2026, 10, 26, 12, tzinfo=timezone.utc)
+    moment = datetime(2026, 10, 26, 12, tzinfo=UTC)
     daily = DailyStore(tmp_path, clock=lambda: moment)
     daily.append("user", "The deploy is on Friday.")
     service = MemoryRecallService(
@@ -533,11 +577,11 @@ def test_recall_fails_open_without_backend(tmp_path: Path) -> None:
 
 
 def test_dream_scheduler_next_run_uses_configured_hour() -> None:
-    now = datetime(2026, 10, 27, 23, 30, tzinfo=timezone.utc)
-    assert next_dream_at(now, 0) == datetime(2026, 10, 28, 0, 0, tzinfo=timezone.utc)
-    assert next_dream_at(now, 23) == datetime(2026, 10, 28, 23, 0, tzinfo=timezone.utc)
-    early = datetime(2026, 10, 27, 1, 0, tzinfo=timezone.utc)
-    assert next_dream_at(early, 3) == datetime(2026, 10, 27, 3, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 10, 27, 23, 30, tzinfo=UTC)
+    assert next_dream_at(now, 0) == datetime(2026, 10, 28, 0, 0, tzinfo=UTC)
+    assert next_dream_at(now, 23) == datetime(2026, 10, 28, 23, 0, tzinfo=UTC)
+    early = datetime(2026, 10, 27, 1, 0, tzinfo=UTC)
+    assert next_dream_at(early, 3) == datetime(2026, 10, 27, 3, 0, tzinfo=UTC)
 
 
 def test_dream_scheduler_runs_startup_catch_up(tmp_path: Path) -> None:
@@ -546,7 +590,7 @@ def test_dream_scheduler_runs_startup_catch_up(tmp_path: Path) -> None:
     scheduler = DreamScheduler(
         called.set,
         config,
-        clock=lambda: datetime(2026, 10, 27, 9, 0, tzinfo=timezone.utc),
+        clock=lambda: datetime(2026, 10, 27, 9, 0, tzinfo=UTC),
         has_pending=lambda now: True,
     )
     scheduler.start()
@@ -565,7 +609,7 @@ def test_dream_scheduler_waits_for_midnight_without_pending_work(
     scheduler = DreamScheduler(
         called.set,
         config,
-        clock=lambda: datetime(2026, 10, 27, 9, 0, tzinfo=timezone.utc),
+        clock=lambda: datetime(2026, 10, 27, 9, 0, tzinfo=UTC),
         has_pending=lambda now: False,
     )
     scheduler.start()
@@ -587,6 +631,25 @@ def test_memory_hook_starts_and_stops_the_dream_scheduler(tmp_path: Path) -> Non
     finally:
         hook.close()
     assert hook.scheduler.running is False
+
+
+def test_memory_hook_caches_specialist_discovery(tmp_path: Path, monkeypatch) -> None:
+    import sora_agent.memory.hook as hook_module
+
+    calls: list[Any] = []
+
+    def fake_discover(root=None):
+        calls.append(root)
+        return []
+
+    monkeypatch.setattr(hook_module, "discover_specialists", fake_discover)
+    hook = MemoryHook(config_for(tmp_path), client=FakeBackend())
+    try:
+        assert hook._specialists() == []
+        assert hook._specialists() == []
+        assert len(calls) == 1
+    finally:
+        hook.close()
 
 
 def test_louvain_separates_disjoint_clusters() -> None:
@@ -617,11 +680,11 @@ def _dream_setup(tmp_path: Path, now: datetime) -> tuple:
 
 
 def test_dream_transfers_marks_and_deletes_daily(tmp_path: Path) -> None:
-    day = datetime(2026, 10, 26, 23, tzinfo=timezone.utc)
+    day = datetime(2026, 10, 26, 23, tzinfo=UTC)
     config, daily, backend = _dream_setup(tmp_path, day)
     daily.append("user", "Please deploy the release on Friday.")
     daily.append("assistant", "Understood, Friday it is.")
-    now = datetime(2026, 10, 27, 0, 0, 1, tzinfo=timezone.utc)
+    now = datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC)
     runner = DreamRunner(config, daily, backend, clock=lambda: now)
     report = runner.run()
     assert report["errors"] == []
@@ -642,7 +705,7 @@ def test_dream_transfers_marks_and_deletes_daily(tmp_path: Path) -> None:
         config,
         daily,
         backend,
-        clock=lambda: datetime(2026, 10, 28, 0, 0, 1, tzinfo=timezone.utc),
+        clock=lambda: datetime(2026, 10, 28, 0, 0, 1, tzinfo=UTC),
     )
     second_report = second.run()
     assert second_report["errors"] == []
@@ -652,7 +715,7 @@ def test_dream_transfers_marks_and_deletes_daily(tmp_path: Path) -> None:
 
 
 def test_dream_keeps_daily_when_transfer_fails(tmp_path: Path) -> None:
-    day = datetime(2026, 10, 26, 23, tzinfo=timezone.utc)
+    day = datetime(2026, 10, 26, 23, tzinfo=UTC)
     config, daily, backend = _dream_setup(tmp_path, day)
     daily.append("user", "Remember this.")
     backend.fail_save = True
@@ -660,7 +723,7 @@ def test_dream_keeps_daily_when_transfer_fails(tmp_path: Path) -> None:
         config,
         daily,
         backend,
-        clock=lambda: datetime(2026, 10, 27, 0, 0, 1, tzinfo=timezone.utc),
+        clock=lambda: datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC),
     )
     report = runner.run()
     assert daily.path_for(day.date()).exists()
@@ -673,7 +736,7 @@ def test_dream_keeps_daily_when_transfer_fails(tmp_path: Path) -> None:
 def test_dream_keeps_messages_appended_during_transfer(
     tmp_path: Path,
 ) -> None:
-    day = datetime(2026, 10, 26, 23, tzinfo=timezone.utc)
+    day = datetime(2026, 10, 26, 23, tzinfo=UTC)
     config, daily, backend = _dream_setup(tmp_path, day)
     daily.append("user", "First message.")
     daily.append("assistant", "Second message.")
@@ -695,7 +758,7 @@ def test_dream_keeps_messages_appended_during_transfer(
         config,
         daily,
         backend,
-        clock=lambda: datetime(2026, 10, 27, 0, 0, 1, tzinfo=timezone.utc),
+        clock=lambda: datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC),
     )
 
     report = runner.run()
@@ -710,7 +773,7 @@ def test_dream_keeps_messages_appended_during_transfer(
 def test_dream_retry_is_idempotent_after_a_partial_run(
     tmp_path: Path,
 ) -> None:
-    day = datetime(2026, 10, 26, 23, tzinfo=timezone.utc)
+    day = datetime(2026, 10, 26, 23, tzinfo=UTC)
     config, daily, backend = _dream_setup(tmp_path, day)
     daily.append("user", "Remember this.")
     messages = daily.read_day(day.date())
@@ -727,7 +790,7 @@ def test_dream_retry_is_idempotent_after_a_partial_run(
         config,
         daily,
         backend,
-        clock=lambda: datetime(2026, 10, 27, 0, 0, 1, tzinfo=timezone.utc),
+        clock=lambda: datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC),
     )
 
     report = runner.run()
@@ -757,7 +820,7 @@ def test_daily_store_rebuilds_fts_for_legacy_rows(tmp_path: Path) -> None:
     conn.close()
 
     store = DailyStore(
-        root, clock=lambda: datetime(2026, 10, 26, 23, tzinfo=timezone.utc)
+        root, clock=lambda: datetime(2026, 10, 26, 23, tzinfo=UTC)
     )
     hits = store.search("legacy", days=1)
 
@@ -765,7 +828,7 @@ def test_daily_store_rebuilds_fts_for_legacy_rows(tmp_path: Path) -> None:
 
 
 def test_daily_store_searches_non_ascii_text(tmp_path: Path) -> None:
-    pinned = datetime(2026, 10, 26, 23, tzinfo=timezone.utc)
+    pinned = datetime(2026, 10, 26, 23, tzinfo=UTC)
     store = DailyStore(tmp_path / "daily", clock=lambda: pinned)
     store.append("user", "デプロイは月曜日です。", ts=pinned)
 
@@ -776,7 +839,7 @@ def test_daily_store_searches_non_ascii_text(tmp_path: Path) -> None:
 
 
 def test_dream_creates_merge_and_conflict_records(tmp_path: Path) -> None:
-    now = datetime(2026, 10, 27, 0, 0, 1, tzinfo=timezone.utc)
+    now = datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC)
     config, daily, backend = _dream_setup(tmp_path, now)
     for memory_id, content in (
         ("a", "The release date is 2026-11-01 and the owner is Alice."),
@@ -810,7 +873,7 @@ def test_dream_creates_merge_and_conflict_records(tmp_path: Path) -> None:
 
 
 def test_dream_removes_stale_artifacts_from_prior_runs(tmp_path: Path) -> None:
-    now = datetime(2026, 10, 27, 0, 0, 1, tzinfo=timezone.utc)
+    now = datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC)
     config, daily, backend = _dream_setup(tmp_path, now)
     backend.save_memory(
         {
@@ -829,7 +892,7 @@ def test_dream_removes_stale_artifacts_from_prior_runs(tmp_path: Path) -> None:
 
 
 def test_dream_dry_run_plans_cleanup_without_deleting(tmp_path: Path) -> None:
-    now = datetime(2026, 10, 27, 0, 0, 1, tzinfo=timezone.utc)
+    now = datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC)
     config, daily, backend = _dream_setup(tmp_path, now)
     backend.save_memory(
         {
@@ -885,7 +948,7 @@ def test_agent_hook_records_daily_messages(tmp_path: Path) -> None:
     agent = Agent(provider=provider, memory=hook)
     result = agent.run("Summarize the status.")
     assert result.proposal == "The task is complete."
-    day = datetime.now(timezone.utc).date()
+    day = datetime.now(UTC).date()
     assert hook.daily.count(day) == 2
     roles = [row["role"] for row in hook.daily.read_day(day)]
     assert roles == ["user", "assistant"]
@@ -932,7 +995,7 @@ def test_agent_default_memory_is_opt_out(tmp_path: Path, monkeypatch) -> None:
     agent = Agent(provider=provider)
     assert agent.memory is not None
     agent.run("hello")
-    assert agent.memory.daily.count(datetime.now(timezone.utc).date()) == 2
+    assert agent.memory.daily.count(datetime.now(UTC).date()) == 2
 
 
 def test_sidecar_extracts_binary_and_resolves_addresses(tmp_path: Path) -> None:
@@ -1220,7 +1283,7 @@ def test_hook_replaces_a_dead_sidecar_client(tmp_path: Path) -> None:
 
 
 def test_daily_search_ignores_stopwords_and_returns_no_answer(tmp_path: Path) -> None:
-    now = datetime(2026, 11, 12, 12, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 11, 12, 12, 0, tzinfo=UTC)
     store = DailyStore(tmp_path / "daily", clock=lambda: now)
     store.append("user", "My badge number is BADGE-7781.", ts=now)
     store.append("user", "The vendor project is codenamed ORCHID-2741.", ts=now)
@@ -1231,7 +1294,7 @@ def test_daily_search_ignores_stopwords_and_returns_no_answer(tmp_path: Path) ->
 
 
 def test_dream_transfers_specialist_daily_with_provenance(tmp_path: Path) -> None:
-    day = datetime(2026, 10, 26, 23, tzinfo=timezone.utc)
+    day = datetime(2026, 10, 26, 23, tzinfo=UTC)
     config, daily, backend = _dream_setup(tmp_path, day)
     specialist_dir = tmp_path / "delegations" / "research" / "workspace" / "daily"
     specialist = DailyStore(specialist_dir, session_id="specialist:research")
@@ -1239,7 +1302,7 @@ def test_dream_transfers_specialist_daily_with_provenance(tmp_path: Path) -> Non
     source = SpecialistSource(
         "research", specialist, specialist_dir, "Research Analyst"
     )
-    now = datetime(2026, 10, 27, 0, 0, 1, tzinfo=timezone.utc)
+    now = datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC)
     report = DreamRunner(
         config, daily, backend, clock=lambda: now, specialists=[source]
     ).run()
@@ -1259,7 +1322,7 @@ def test_dream_transfers_specialist_daily_with_provenance(tmp_path: Path) -> Non
 
 
 def test_dream_forgets_a_row_after_the_final_retry(tmp_path: Path) -> None:
-    day = datetime(2026, 10, 26, 23, tzinfo=timezone.utc)
+    day = datetime(2026, 10, 26, 23, tzinfo=UTC)
     config, daily, backend = _dream_setup(tmp_path, day)
     daily.append("user", "Remember this.")
     backend.fail_save = True
@@ -1267,7 +1330,7 @@ def test_dream_forgets_a_row_after_the_final_retry(tmp_path: Path) -> None:
         config,
         daily,
         backend,
-        clock=lambda: datetime(2026, 10, 27, 0, 0, 1, tzinfo=timezone.utc),
+        clock=lambda: datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC),
     )
     first = runner.run()
     assert first["transferred_days"][0]["failed"] == 1
@@ -1276,7 +1339,7 @@ def test_dream_forgets_a_row_after_the_final_retry(tmp_path: Path) -> None:
         config,
         daily,
         backend,
-        clock=lambda: datetime(2026, 10, 28, 0, 0, 1, tzinfo=timezone.utc),
+        clock=lambda: datetime(2026, 10, 28, 0, 0, 1, tzinfo=UTC),
     ).run()
     assert second["forgotten"]
     assert daily.count(day.date()) == 0
@@ -1285,13 +1348,13 @@ def test_dream_forgets_a_row_after_the_final_retry(tmp_path: Path) -> None:
 def test_daily_only_consolidation_dedupes_and_archives(tmp_path: Path) -> None:
     from sora_agent.memory.consolidate import DailyConsolidator
 
-    day = datetime(2026, 10, 26, 23, tzinfo=timezone.utc)
+    day = datetime(2026, 10, 26, 23, tzinfo=UTC)
     config, daily, _ = _dream_setup(tmp_path, day)
     daily.append("user", "same note")
     daily.append("assistant", "same note")
     daily.append("user", "unique note")
     report = DailyConsolidator(
-        config, daily, clock=lambda: datetime(2026, 10, 27, 0, 0, 1, tzinfo=timezone.utc)
+        config, daily, clock=lambda: datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC)
     ).run()
 
     assert report["mode"] == "daily_only"
@@ -1311,7 +1374,7 @@ def test_memory_hook_daily_only_consolidates_without_backend(tmp_path: Path) -> 
         dream_auto=False,
     )
     config.ensure_directories()
-    daily = DailyStore(config.daily_dir, clock=lambda: datetime(2026, 10, 26, 23, tzinfo=timezone.utc))
+    daily = DailyStore(config.daily_dir, clock=lambda: datetime(2026, 10, 26, 23, tzinfo=UTC))
     daily.append("user", "duplicate note")
     daily.append("assistant", "duplicate note")
     hook = MemoryHook(config, daily=daily, client=None)
@@ -1333,7 +1396,7 @@ def test_memory_hook_falls_back_to_consolidation_when_unavailable(
         dream_auto=False,
     )
     config.ensure_directories()
-    daily = DailyStore(config.daily_dir, clock=lambda: datetime(2026, 10, 26, 23, tzinfo=timezone.utc))
+    daily = DailyStore(config.daily_dir, clock=lambda: datetime(2026, 10, 26, 23, tzinfo=UTC))
     daily.append("user", "same")
     daily.append("assistant", "same")
     hook = MemoryHook(config, daily=daily, client=None)
@@ -1348,7 +1411,7 @@ def test_memory_hook_falls_back_to_consolidation_when_unavailable(
 
 
 def test_scheduler_pending_sees_specialist_daily(tmp_path: Path, monkeypatch) -> None:
-    now = datetime(2026, 10, 27, 0, 0, 1, tzinfo=timezone.utc)
+    now = datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC)
     config = MemoryConfig(
         root=tmp_path,
         enabled=True,
@@ -1363,7 +1426,7 @@ def test_scheduler_pending_sees_specialist_daily(tmp_path: Path, monkeypatch) ->
     specialist.append(
         "assistant",
         "pending specialist note",
-        ts=datetime(2026, 10, 26, 23, tzinfo=timezone.utc),
+        ts=datetime(2026, 10, 26, 23, tzinfo=UTC),
     )
     monkeypatch.setenv("SORA_DELEGATIONS_ROOT", str(delegations))
     hook = MemoryHook(config, daily=DailyStore(config.daily_dir), client=None)
@@ -1478,7 +1541,7 @@ def test_memory_hook_binds_recall_to_the_active_session(tmp_path: Path) -> None:
 def test_daily_store_preserves_user_id(tmp_path: Path) -> None:
     daily = DailyStore(tmp_path)
     daily.append("user", "Alice likes tea.", session_id="chat-a", user_id="telegram:alice")
-    row = daily.read_day(datetime.now(timezone.utc).date())[0]
+    row = daily.read_day(datetime.now(UTC).date())[0]
     assert row["user_id"] == "telegram:alice"
 
 
@@ -1489,7 +1552,7 @@ def test_memory_hook_uses_the_inbound_principal(tmp_path: Path) -> None:
     state = SimpleNamespace(session_id="a", user_id="telegram:alice")
     hook.before_run("Alice likes tea.", state)
     hook.after_run(SimpleNamespace(proposal="Noted."), state)
-    row = hook.daily.read_day(datetime.now(timezone.utc).date())[0]
+    row = hook.daily.read_day(datetime.now(UTC).date())[0]
     assert row["user_id"] == "telegram:alice"
 
 
@@ -1508,8 +1571,8 @@ def test_dream_transfer_uses_the_daily_user_id(tmp_path: Path) -> None:
         daily,
         "main",
         "",
-        datetime.now(timezone.utc).date(),
-        daily.read_day(datetime.now(timezone.utc).date())[0],
+        datetime.now(UTC).date(),
+        daily.read_day(datetime.now(UTC).date())[0],
         "2026-11-18T00:00:00+00:00",
         False,
     )
@@ -1536,7 +1599,7 @@ def test_longterm_recall_passes_the_principal_to_the_backend(tmp_path: Path) -> 
 
 
 def test_decay_progresses_beyond_the_old_threshold(tmp_path: Path) -> None:
-    now = datetime(2026, 10, 27, 0, 0, 1, tzinfo=timezone.utc)
+    now = datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC)
     config, daily, backend = _dream_setup(tmp_path, now)
     backend.save_memory(
         {
@@ -1557,13 +1620,13 @@ def test_decay_progresses_beyond_the_old_threshold(tmp_path: Path) -> None:
     DreamRunner(config, daily, backend, clock=lambda: now).run()
     assert backend.memories["old"]["importance"] == 0.49
 
-    later = datetime(2026, 10, 28, 0, 0, 1, tzinfo=timezone.utc)
+    later = datetime(2026, 10, 28, 0, 0, 1, tzinfo=UTC)
     DreamRunner(config, daily, backend, clock=lambda: later).run()
     assert backend.memories["old"]["importance"] == 0.4802
 
 
 def test_ttl_expires_old_memories_without_an_explicit_timestamp(tmp_path: Path) -> None:
-    now = datetime(2026, 10, 27, 0, 0, 1, tzinfo=timezone.utc)
+    now = datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC)
     config, daily, backend = _dream_setup(tmp_path, now)
     config = MemoryConfig(
         root=config.root,

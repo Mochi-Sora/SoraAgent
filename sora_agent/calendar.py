@@ -22,7 +22,7 @@ import sqlite3
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any, Literal, Optional
 
@@ -241,7 +241,7 @@ class CalendarStore:
             connection.close()
 
     def _stamp(self) -> str:
-        return _now(self.clock).astimezone(timezone.utc).isoformat(
+        return _now(self.clock).astimezone(UTC).isoformat(
             timespec="seconds"
         )
 
@@ -455,7 +455,7 @@ class CalendarStore:
             key=lambda item: (
                 parse_moment(item.due_at, self.clock)
                 if item.due_at
-                else datetime.max.replace(tzinfo=timezone.utc),
+                else datetime.max.replace(tzinfo=UTC),
                 -item.importance_rank,
             )
         )

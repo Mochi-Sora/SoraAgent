@@ -7,6 +7,7 @@ import importlib.util
 import os
 import sys
 
+from ..agent import SYSTEM_PROMPT, prompt_sections, static_prompt
 from ..delegation import DelegationStore
 from ..documents import default_registry
 from ..model_catalog import format_tokens, provider_info
@@ -72,6 +73,14 @@ def run_doctor(settings: Settings | None, secrets: dict[str, str]) -> int:
             ),
         ],
     )
+    memory_on = feature_enabled(settings, "memory", "SORA_MEMORY")
+    sections = prompt_sections(memory=memory_on)
+    prompt_rows = [("base", f"{len(SYSTEM_PROMPT)} chars")]
+    prompt_rows.extend((name, f"{len(text)} chars") for name, text in sections)
+    prompt_rows.append(
+        ("total", f"{len(static_prompt(SYSTEM_PROMPT, memory=memory_on))} chars")
+    )
+    ui.kv_table("Prompt", prompt_rows)
     channel_kind = str(settings.channel.kind or "telegram").strip().lower()
     channel_names = {
         "desktop": "SoraDesk desktop app",

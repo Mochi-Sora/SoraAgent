@@ -73,6 +73,7 @@ class ChannelManager:
         self._tasks: list[asyncio.Task[Any]] = []
         self._turns: set[asyncio.Task[Any]] = set()
         self._session_locks: dict[str, asyncio.Lock] = {}
+        self._session_lock_users: dict[str, int] = {}
         self._turn_times: dict[str, list[float]] = {}
         self._rate_warned: dict[str, float] = {}
         self._shutdown = False
@@ -222,34 +223,51 @@ class ChannelManager:
         return True
 
     async def _run_turn(self, inbound: InboundMessage) -> None:
-        lock = self._session_locks.setdefault(inbound.session_key, asyncio.Lock())
-        async with lock:
-            channel = self._by_name.get(inbound.channel)
-            typing = (
-                asyncio.create_task(self._typing_loop(channel, inbound))
-                if channel is not None
-                else None
-            )
+        session_key = inbound.session_key
+        lock = self._session_locks.setdefault(session_key, asyncio.Lock())
+        self._session_lock_users[session_key] = (
+            self._session_lock_users.get(session_key, 0) + 1
+        )
+        try:
+            async with lock:
+                await self._run_turn_locked(inbound)
+        finally:
+            remaining = self._session_lock_users.get(session_key, 1) - 1
+            if remaining <= 0:
+                # No holder and no waiters: drop the lock so long-running
+                # gateways do not accumulate one entry per session key.
+                self._session_lock_users.pop(session_key, None)
+                self._session_locks.pop(session_key, None)
+            else:
+                self._session_lock_users[session_key] = remaining
+
+    async def _run_turn_locked(self, inbound: InboundMessage) -> None:
+        channel = self._by_name.get(inbound.channel)
+        typing = (
+            asyncio.create_task(self._typing_loop(channel, inbound))
+            if channel is not None
+            else None
+        )
+        try:
             try:
-                try:
-                    result = await self._invoke(inbound)
-                except asyncio.CancelledError:
-                    raise
-                except Exception:
-                    self.log.exception(
-                        "handler failed for %s", inbound.session_key
-                    )
-                    result = "Sorry — I couldn't complete that request."
-            finally:
-                if typing is not None:
-                    typing.cancel()
-                    await asyncio.gather(typing, return_exceptions=True)
-            text, delivered = _coerce_reply(result)
-            if not text:
-                return
-            if delivered and channel is not None and channel.supports_streaming:
-                return
-            await self._publish_reply(inbound, text)
+                result = await self._invoke(inbound)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                self.log.exception(
+                    "handler failed for %s", inbound.session_key
+                )
+                result = "Sorry — I couldn't complete that request."
+        finally:
+            if typing is not None:
+                typing.cancel()
+                await asyncio.gather(typing, return_exceptions=True)
+        text, delivered = _coerce_reply(result)
+        if not text:
+            return
+        if delivered and channel is not None and channel.supports_streaming:
+            return
+        await self._publish_reply(inbound, text)
 
     async def _typing_loop(
         self, channel: BaseChannel, inbound: InboundMessage

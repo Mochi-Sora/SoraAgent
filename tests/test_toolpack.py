@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import threading
+import time
+from datetime import UTC
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +17,7 @@ from sora_agent.settings import advanced_settings, recommended_settings
 from sora_agent.tool_search import FindToolsTool, ToolGate
 from sora_agent.toolpack import CORE_TOOL_NAMES, ToolPackConfig, register_core_tools
 from sora_agent.toolpack.config import WebSearchConfig
+from sora_agent.toolpack.delegation import register_delegation_tools
 from sora_agent.tools import ToolRegistry
 
 
@@ -96,8 +100,8 @@ def test_recommended_settings_register_pack_advanced_does_not(monkeypatch):
     assert build_registry(recommended_settings()).all() == []
 
 
-def test_memory_recall_still_must_be_the_first_action(tmp_path):
-    provider = RecordingProvider(["direct answer", "still direct", "direct"])
+def test_memory_recall_is_available_but_not_forced(tmp_path):
+    provider = RecordingProvider(["direct answer"])
     result = Agent(
         provider=provider,
         registry=_registry(tmp_path),
@@ -108,7 +112,9 @@ def test_memory_recall_still_must_be_the_first_action(tmp_path):
         max_steps=5,
     ).run("Check something")
 
-    assert result.stop_reason == "memory_recall_required"
+    assert result.stop_reason == "completed"
+    assert result.final_answer == "direct answer"
+    assert len(provider.calls) == 1
     assert set(provider.tools[0]) == {"memory_recall", "find_tools"}
     assert not any(name in provider.tools[0] for name in CORE_TOOL_NAMES)
 
@@ -336,6 +342,80 @@ def test_delegate_task_is_wired_to_an_agent(tmp_path):
     assert provider.calls
 
 
+def test_delegate_task_is_sequential_by_default():
+    registry = ToolRegistry()
+    active = 0
+    peak = 0
+    lock = threading.Lock()
+
+    def runner(goal: str) -> str:
+        nonlocal active, peak
+        with lock:
+            active += 1
+            peak = max(peak, active)
+        time.sleep(0.02)
+        with lock:
+            active -= 1
+        return f"done:{goal}"
+
+    register_delegation_tools(registry, None, delegate_runner=runner)
+    result = registry.get("delegate_task").call(tasks=["a", "b", "c"])
+
+    blocks = result.split("\n\n")
+    assert [block.splitlines()[0] for block in blocks] == [
+        "Subagent 1: a",
+        "Subagent 2: b",
+        "Subagent 3: c",
+    ]
+    assert peak == 1
+
+
+def test_delegate_task_runs_goals_in_parallel_when_enabled():
+    registry = ToolRegistry()
+    barrier = threading.Barrier(4, timeout=2.0)
+    seen: list[str] = []
+    lock = threading.Lock()
+
+    def runner(goal: str) -> str:
+        barrier.wait()
+        with lock:
+            seen.append(goal)
+        return f"done:{goal}"
+
+    register_delegation_tools(
+        registry, None, delegate_runner=runner, parallel=True
+    )
+    result = registry.get("delegate_task").call(tasks=["a", "b", "c", "d"])
+
+    assert sorted(seen) == ["a", "b", "c", "d"]
+    blocks = result.split("\n\n")
+    assert [block.splitlines()[0] for block in blocks] == [
+        "Subagent 1: a",
+        "Subagent 2: b",
+        "Subagent 3: c",
+        "Subagent 4: d",
+    ]
+    assert all("done:" in block for block in blocks)
+
+
+def test_delegate_task_isolates_parallel_failures():
+    registry = ToolRegistry()
+
+    def runner(goal: str) -> str:
+        if goal == "bad":
+            raise RuntimeError("boom")
+        return f"done:{goal}"
+
+    register_delegation_tools(
+        registry, None, delegate_runner=runner, parallel=True
+    )
+    result = registry.get("delegate_task").call(tasks=["ok", "bad", "fine"])
+
+    assert "done:ok" in result
+    assert "done:fine" in result
+    assert "error: subagent failed: boom" in result
+
+
 def test_tool_search_finds_new_tools(tmp_path):
     registry = _registry(tmp_path)
     gate = ToolGate(registry, always_visible={"find_tools"})
@@ -413,7 +493,7 @@ def test_chat_handler_wires_delegate_task(tmp_path):
 
 
 def test_static_system_prefix_stays_before_conversation(tmp_path):
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from sora_agent.clock import ClockProvider
     from sora_agent.identity import IdentityConfig, IdentityStore
@@ -426,7 +506,7 @@ def test_static_system_prefix_stays_before_conversation(tmp_path):
     inner = RecordingProvider(["ok"])
     provider = ClockProvider(
         StatefulProvider(inner, state),
-        datetime(2026, 11, 12, 10, 0, tzinfo=timezone.utc),
+        datetime(2026, 11, 12, 10, 0, tzinfo=UTC),
     )
     Agent(
         provider=provider,

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -33,7 +33,7 @@ def test_epoch_ms() -> None:
     assert epoch_ms(1.5) == 1500
     assert epoch_ms(True, 7) == 7
     assert epoch_ms(float("inf"), 7) == 7
-    assert epoch_ms(datetime(2026, 1, 1, tzinfo=timezone.utc)) == 1767225600000
+    assert epoch_ms(datetime(2026, 1, 1, tzinfo=UTC)) == 1767225600000
     assert epoch_ms("2026-01-01T00:00:00+00:00") == 1767225600000
     assert epoch_ms("not a date", 5) == 5
     assert epoch_ms(None, 5) == 5

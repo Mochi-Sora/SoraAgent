@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import math
 import re
+import weakref
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from difflib import SequenceMatcher, get_close_matches
@@ -130,7 +131,11 @@ class ToolGate:
         self._catalog: str | None = None
 
     def visible_names(self) -> list[str]:
-        """Registered names sent to the model now, core tools first."""
+        """Registered names sent to the model now, core tools first.
+
+        Order is append-only (always-visible, then discovered) so the prompt
+        prefix stays cache-stable as tools load; do not sort this list.
+        """
         tools = self.registry.all()
         always = [tool.name for tool in tools if tool.name in self.always_visible]
         unlocked = [
@@ -481,12 +486,22 @@ class _Document:
         return self.name_tokens | self.description_tokens | self.alias_tokens
 
 
+_DOCUMENT_CACHE: weakref.WeakKeyDictionary[Tool, _Document] = (
+    weakref.WeakKeyDictionary()
+)
+
+
 def _document(tool: Tool) -> _Document:
+    # Tool names, descriptions, and aliases are fixed at construction, so the
+    # tokenized document can be reused for the lifetime of the tool.
+    cached = _DOCUMENT_CACHE.get(tool)
+    if cached is not None:
+        return cached
     aliases = tuple(str(item) for item in getattr(tool, "aliases", ()))
     name_text = _flatten(tool.name).lower()
     description_text = _normalize(tool.description)
     alias_texts = tuple(_normalize(alias) for alias in aliases)
-    return _Document(
+    document = _Document(
         tool=tool,
         name_text=name_text,
         description_text=description_text,
@@ -495,6 +510,8 @@ def _document(tool: Tool) -> _Document:
         description_tokens=frozenset(_tokens(description_text[:800])),
         alias_tokens=frozenset(_tokens(" ".join(alias_texts))),
     )
+    _DOCUMENT_CACHE[tool] = document
+    return document
 
 
 def _score(
@@ -582,7 +599,7 @@ def _suggest(name: str, tools: Sequence[Tool]) -> str:
 def _render_catalog(tools: list[Tool]) -> str:
     if not tools:
         return ""
-    shown = tools[:MAX_CATALOG_ENTRIES]
+    shown = sorted(tools, key=lambda tool: tool.name)[:MAX_CATALOG_ENTRIES]
     lines = ["Tool catalog; use find_tools to load what you need:"]
     lines.extend(
         f"- `{tool.name}`: {_clip(tool.description, MAX_CATALOG_DESCRIPTION)}"

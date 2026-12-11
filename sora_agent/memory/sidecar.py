@@ -495,7 +495,8 @@ class SidecarManager:
                 f"{path}; re-download it or set "
                 "SORA_MEMORY_SIDECAR_SHA256"
             )
-        actual = hashlib.sha256(path.read_bytes()).hexdigest()
+        with path.open("rb") as handle:
+            actual = hashlib.file_digest(handle, "sha256").hexdigest()
         if actual != expected:
             raise SidecarError(
                 "cortexdb-grpc checksum mismatch at " + str(path)

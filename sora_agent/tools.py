@@ -59,9 +59,17 @@ class Tool:
         #: Extra trigger words for lexical tool search (for example
         #: ``("meeting", "appointment")`` for a calendar tool).
         self.aliases = tuple(str(item) for item in aliases)
+        # Tool schemas are deterministic for a live function; build them once.
+        # Treat the returned mapping as read-only.
+        self._schema_cache: dict[str, Any] | None = None
 
     @property
     def schema(self) -> dict[str, Any]:
+        if self._schema_cache is None:
+            self._schema_cache = self._build_schema()
+        return self._schema_cache
+
+    def _build_schema(self) -> dict[str, Any]:
         params = inspect.signature(self.fn).parameters
         try:
             hints = get_type_hints(self.fn, include_extras=True)

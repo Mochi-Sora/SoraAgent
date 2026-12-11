@@ -22,7 +22,12 @@ class SpecialistRunner(Protocol):
 
 class UnavailableSpecialistRunner:
     def __call__(
-        self, agent: DelegationAgent, goal: str, context: str = ""
+        self,
+        agent: DelegationAgent,
+        goal: str,
+        context: str = "",
+        *,
+        approval: object = None,
     ) -> str:
         return (
             "error: specialists are not wired on this surface; no specialist "

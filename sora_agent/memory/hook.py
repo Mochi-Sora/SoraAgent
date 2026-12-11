@@ -20,7 +20,7 @@ from .dream import DreamRunner
 from .recall import MemoryRecallService
 from .scheduler import DreamScheduler
 from .sidecar import SidecarManager
-from .specialists import discover_specialists
+from .specialists import discover_specialists, specialists_root
 from .wake import OpenAIWakeGate
 
 _ACTION_LINE_RE = re.compile(
@@ -58,6 +58,10 @@ class MemoryHook:
         self._backend_lock = threading.Lock()
         self._failure_until = 0.0
         self._health_checked_at = 0.0
+        self._specialists_cache: list[Any] | None = None
+        self._specialists_cache_at = 0.0
+        self._specialists_cache_mtime: float | None = None
+        self._specialists_ttl = 30.0
         self._tool: _MemoryTool | None = None
         self._wake = wake
         if self._wake is None:
@@ -78,6 +82,7 @@ class MemoryHook:
             max_chars=recall_chars,
             user_id=self.config.user_id,
             retrieval_mode=self.config.recall_retrieval_mode,
+            daily_days=self.config.recall_daily_days,
             redactor=self._redact_memory,
         )
         schedule = self.config.dream_auto if auto_dream is None else auto_dream
@@ -170,12 +175,37 @@ class MemoryHook:
             self.log.warning("profile redaction failed; dropping memory write: %s", exc)
             return ""
 
+    def _specialists(self) -> list[Any]:
+        """Discover specialist daily stores, reusing a short-lived snapshot.
+
+        The dream scheduler calls this on every tick; the directory walk and
+        manifest reads are unnecessary when nothing changed.
+        """
+        root = specialists_root()
+        try:
+            mtime = root.stat().st_mtime if root.exists() else 0.0
+        except OSError:
+            mtime = 0.0
+        now = time.monotonic()
+        cached = self._specialists_cache
+        if (
+            cached is not None
+            and self._specialists_cache_mtime == mtime
+            and (now - self._specialists_cache_at) < self._specialists_ttl
+        ):
+            return cached
+        sources = discover_specialists(root)
+        self._specialists_cache = sources
+        self._specialists_cache_at = now
+        self._specialists_cache_mtime = mtime
+        return sources
+
     def _has_pending(self, now: datetime) -> bool:
         if self.daily.pending_days(now):
             return True
         return any(
             source.store.pending_days(now)
-            for source in discover_specialists()
+            for source in self._specialists()
         )
 
     def dream(self, dry_run: bool = False, include_today: bool = False) -> dict[str, Any]:
@@ -196,7 +226,7 @@ class MemoryHook:
             backup=self.backup,
             wake=self._wake,
             redactor=self._redact_memory,
-            specialists=discover_specialists(),
+            specialists=self._specialists(),
         )
         return runner.run(dry_run=dry_run, include_today=include_today)
 
@@ -207,7 +237,7 @@ class MemoryHook:
             self.config,
             self.daily,
             backup=self.backup,
-            specialists=discover_specialists(),
+            specialists=self._specialists(),
         ).run(dry_run=dry_run, include_today=include_today)
 
     def availability(self, *, probe: bool = False) -> dict[str, Any]:
@@ -249,6 +279,7 @@ class MemoryHook:
                 "daily_dir": str(self.config.daily_dir),
                 "backup_dir": str(self.config.backup_dir),
                 "recall_mode": self.config.recall_retrieval_mode,
+                "recall_daily_days": self.config.recall_daily_days,
                 "recall_max_chars": self.recall_service.max_chars,
                 "auto_dream": self.config.dream_auto,
                 "dream_hour_utc": self.config.dream_hour_utc,

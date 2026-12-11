@@ -9,7 +9,7 @@ import re
 import time
 from collections.abc import Callable
 from contextlib import contextmanager
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from datetime import time as clock_time
 from typing import Any
 
@@ -52,7 +52,7 @@ class DreamRunner:
         self.backend = backend
         self.backup = backup or BackupManager(config, clock=clock)
         self.wake = wake
-        self.clock = clock or (lambda: datetime.now(timezone.utc))
+        self.clock = clock or (lambda: datetime.now(UTC))
         self.redactor = redactor
         self.specialists = list(specialists or [])
         self.started = time.monotonic()
@@ -61,8 +61,8 @@ class DreamRunner:
     def now(self) -> datetime:
         value = self.clock()
         if value.tzinfo is None:
-            return value.replace(tzinfo=timezone.utc)
-        return value.astimezone(timezone.utc)
+            return value.replace(tzinfo=UTC)
+        return value.astimezone(UTC)
 
     def run(self, dry_run: bool = False, include_today: bool = False) -> dict[str, Any]:
         config = self.config
@@ -1079,7 +1079,7 @@ class DreamRunner:
         return datetime.combine(
             tomorrow,
             clock_time(hour=max(0, min(23, self.config.dream_hour_utc))),
-            tzinfo=timezone.utc,
+            tzinfo=UTC,
         )
 
     def _due_for(self, target_round: int, now: datetime) -> str | None:
@@ -1212,5 +1212,5 @@ def _parse_iso(value: str) -> datetime:
         text = text[:-1] + "+00:00"
     parsed = datetime.fromisoformat(text)
     if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed.astimezone(timezone.utc)
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC)

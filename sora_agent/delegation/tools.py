@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from ..tools import Tool, ToolRegistry
@@ -10,7 +10,7 @@ from .model import DelegationError
 from .runtime import DelegationRuntime, format_find_results
 from .store import DelegationStore
 
-SAFE_CREATE_PACKS = frozenset({"research", "files", "web", "planning"})
+SAFE_CREATE_PACKS = frozenset({"research", "web", "planning"})
 
 
 def _safe_creation_tools(tools: str) -> tuple[tuple[str, ...], list[str]]:
@@ -68,7 +68,7 @@ def register_specialist_tools(
         when: Annotated[str, "When the orchestrator should use it"],
         prompt: Annotated[str, "The specialist system prompt"],
         tools: Annotated[
-            str, "Comma-separated safe packs: research, files, web, planning"
+            str, "Comma-separated read-only packs: research, web, planning"
         ] = "research",
     ) -> str:
         if not allow_create:
@@ -82,7 +82,7 @@ def register_specialist_tools(
         agents = runtime.agents(include_paused=True)
         if len(agents) >= max_agents:
             return f"error: specialist limit reached ({max_agents}); delete one first"
-        today = datetime.now(timezone.utc).date().isoformat()
+        today = datetime.now(UTC).date().isoformat()
         created_today = sum(
             1
             for agent in agents
@@ -110,7 +110,7 @@ def register_specialist_tools(
         except DelegationError as exc:
             return f"error: {exc}"
         agent.metadata["provisional"] = True
-        agent.metadata["created_at"] = datetime.now(timezone.utc).isoformat()
+        agent.metadata["created_at"] = datetime.now(UTC).isoformat()
         runtime.store.save(agent)
         note = (
             f"Created provisional specialist `{agent.id}` ({agent.name}) with "

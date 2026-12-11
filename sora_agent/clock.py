@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Sequence
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, cast
 
 from .providers import Message, ModelTurn, provider_text, provider_turn
@@ -46,7 +46,7 @@ def clock_section(now: datetime | None = None) -> str:
     local = moment.isoformat(timespec="seconds")
     weekday = moment.strftime("%A")
     zone = moment.tzname() or moment.strftime("UTC%z")
-    utc = moment.astimezone(timezone.utc)
+    utc = moment.astimezone(UTC)
     return (
         f"{CLOCK_HEADING}\n"
         f"Local: {local} ({weekday}, {zone})\n"

@@ -345,3 +345,42 @@ def test_manager_delivers_stream_frames_to_a_streaming_channel():
 
     sent = asyncio.run(scenario())
     assert [message.content for message in sent] == ["partial"]
+
+
+def test_manager_bounds_session_locks_after_turns():
+    async def scenario():
+        bus = MessageBus()
+        channel = RecordingChannel(SimpleNamespace(allow_from=("*",)), bus)
+        manager = ChannelManager([channel], bus, lambda inbound: "")
+
+        async def one(key: str) -> None:
+            await manager._run_turn(InboundMessage("fake", key, key, "hi"))
+
+        await asyncio.gather(*(one(f"s{index}") for index in range(50)))
+        return manager._session_locks, manager._session_lock_users
+
+    locks, users = asyncio.run(scenario())
+    assert locks == {}
+    assert users == {}
+
+
+def test_manager_serializes_turns_for_one_session():
+    async def scenario():
+        bus = MessageBus()
+        channel = RecordingChannel(SimpleNamespace(allow_from=("*",)), bus)
+        events: list[str] = []
+
+        async def handler(inbound):
+            events.append("start")
+            await asyncio.sleep(0.01)
+            events.append("end")
+            return ""
+
+        manager = ChannelManager([channel], bus, handler)
+        inbound = InboundMessage("fake", "7", "42", "hi")
+        await asyncio.gather(
+            manager._run_turn(inbound), manager._run_turn(inbound)
+        )
+        return events
+
+    assert asyncio.run(scenario()) == ["start", "end", "start", "end"]

@@ -9,7 +9,7 @@ import re
 import sqlite3
 import tempfile
 from collections.abc import Callable
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -23,11 +23,8 @@ class BackupError(RuntimeError):
 
 
 def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
     with open(path, "rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
 def _safe_label(label: str) -> str:
@@ -42,7 +39,7 @@ class BackupManager:
         clock: Callable[[], datetime] | None = None,
     ) -> None:
         self.config = config
-        self.clock = clock or (lambda: datetime.now(timezone.utc))
+        self.clock = clock or (lambda: datetime.now(UTC))
         config.ensure_directories()
         try:
             config.backup_dir.chmod(0o700)
@@ -52,8 +49,8 @@ class BackupManager:
     def now(self) -> datetime:
         value = self.clock()
         if value.tzinfo is None:
-            return value.replace(tzinfo=timezone.utc)
-        return value.astimezone(timezone.utc)
+            return value.replace(tzinfo=UTC)
+        return value.astimezone(UTC)
 
     def snapshot_active(self, source: Path | None = None) -> dict[str, Any]:
         return self.snapshot(source or self.config.db_path, "active", "active")

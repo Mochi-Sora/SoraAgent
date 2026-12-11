@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from sora_agent.agent import Agent
@@ -24,7 +24,7 @@ from sora_agent.providers import Message, ModelTurn
 from sora_agent.state import StateConfig, StateManager
 from sora_agent.state_provider import StatefulProvider
 
-NOW = datetime(2026, 11, 3, 14, 5, 12, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 3, 14, 5, 12, tzinfo=UTC)
 
 
 class ScriptedProvider:
@@ -87,7 +87,7 @@ def test_extract_strip_and_append_clock_round_trip() -> None:
 
 
 def test_with_clock_replaces_an_existing_section() -> None:
-    older = datetime(2026, 11, 3, 9, 0, tzinfo=timezone.utc)
+    older = datetime(2026, 11, 3, 9, 0, tzinfo=UTC)
     messages = append_clock([Message("system", "BASE")], clock_section(older))
 
     rebuilt = with_clock(messages, NOW)
@@ -139,8 +139,8 @@ def test_clock_stays_behind_state_and_identity_in_either_wrapper_order(
 def test_clock_provider_refreshes_the_section_each_turn() -> None:
     moments = iter(
         [
-            datetime(2026, 11, 3, 9, 0, tzinfo=timezone.utc),
-            datetime(2026, 11, 3, 9, 1, tzinfo=timezone.utc),
+            datetime(2026, 11, 3, 9, 0, tzinfo=UTC),
+            datetime(2026, 11, 3, 9, 1, tzinfo=UTC),
         ]
     )
     inner = ScriptedProvider(["one", "two"])
