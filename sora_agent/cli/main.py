@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
-from typing import Any, Optional
+from typing import Any
 
 import typer
 
@@ -171,17 +171,15 @@ def update(
         "-v",
         help="Release tag or branch to install (latest, main, v0.2.0).",
     ),
-    # Typer calls typing.get_type_hints() on command callbacks, which evaluates
-    # these annotations at runtime. PEP 604 unions (``str | None``) broke that on
-    # Python 3.9; keep ``Optional`` (valid on 3.10+ too) so older interpreters
-    # still resolve the annotations.
-    extras: Optional[str] = typer.Option(  # noqa: UP045
+    # Typer evaluates these annotations at runtime; the 3.11 floor supports
+    # PEP 604 unions directly.
+    extras: str | None = typer.Option(
         None,
         "--extras",
         "-e",
         help="Comma-separated extras, or 'none' for the core only.",
     ),
-    repo: Optional[str] = typer.Option(  # noqa: UP045
+    repo: str | None = typer.Option(
         None,
         "--repo",
         help="GitHub repository to update from (owner/name).",
