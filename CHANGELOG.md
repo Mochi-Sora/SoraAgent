@@ -6,6 +6,19 @@ Versions before 0.2.0 were development builds: they were not tagged or published
 as GitHub releases, so the 0.1.x entries below are history rather than
 installable tags.
 
+## [0.5.1] - 2026-12-11
+
+### Fixed
+
+- `sora update` extracts archives with the `data` tar filter on Python 3.11.4+.
+  This applies the standard safe-extraction policy and removes the Python 3.14
+  `tarfile` deprecation warning; path and link checks still run first.
+
+### Changed
+
+- Typer callbacks use PEP 604 unions (`str | None`) directly now that Python 3.11
+  is the floor. This is an internal cleanup with no behavior change.
+
 ## [0.5.0] - 2026-12-11
 
 ### Changed
