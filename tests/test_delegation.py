@@ -208,6 +208,73 @@ def test_specialist_runner_builds_a_child_agent(monkeypatch, tmp_path):
     assert "Find and cite reliable sources." in system
 
 
+def test_specialist_runner_caches_provider_and_registry(monkeypatch, tmp_path):
+    from sora_agent.delegation import SpecialistAgentRunner, factory
+
+    provider = _PlainProvider("cached answer")
+    calls = {"provider": 0, "registry": 0}
+
+    def build_provider(*args, **kwargs):
+        calls["provider"] += 1
+        return provider
+
+    def build_registry(*args, **kwargs):
+        calls["registry"] += 1
+        return ToolRegistry()
+
+    monkeypatch.setattr(factory, "build_provider", build_provider)
+    monkeypatch.setattr(factory, "build_specialist_registry", build_registry)
+    settings = desktop_settings()
+    runner = SpecialistAgentRunner(
+        settings, {}, store=DelegationStore(tmp_path / "delegations")
+    )
+    agent = _agent()
+
+    runner(agent, "first")
+    runner(agent, "second")
+
+    assert calls == {"provider": 1, "registry": 1}
+    assert runner.last_run is not None
+    assert runner.last_run["specialist"] == agent.id
+    assert runner.last_run["stop_reason"] == "completed"
+
+
+def test_agent_manifest_round_trips_tags_and_examples():
+    agent = _agent(tags=("sql", "postgres"), examples=("optimize a query",))
+
+    loaded = DelegationAgent.from_dict(agent.to_dict())
+
+    assert loaded.tags == ("sql", "postgres")
+    assert loaded.examples == ("optimize a query",)
+    assert "postgres" in loaded.routing_text()
+
+
+def test_routing_uses_tags_and_examples():
+    tagged = _agent(
+        agent_id="db",
+        name="Database Helper",
+        description="Queries databases",
+        when_to_use="",
+        tags=("sql", "postgres"),
+        examples=("optimize a slow query",),
+    )
+
+    matches = rank([tagged], "postgres query")
+
+    assert matches and matches[0][0].id == "db"
+
+
+def test_router_ignores_short_name_substrings():
+    agent = _agent(
+        agent_id="ai",
+        name="AI",
+        description="General helper",
+        when_to_use="",
+    )
+
+    assert rank([agent], "rainy") == []
+
+
 def test_chat_handler_exposes_specialist_routing_tools(tmp_path):
     from sora_agent.channels.chat import ChatHandler
     from sora_agent.channels.sessions import SessionStore
@@ -343,6 +410,8 @@ def test_auto_create_rejects_write_packs(tmp_path):
     assert "Rejected unsafe tools: files" in result
     agent = store.get("writer")
     assert agent is not None
+    assert agent.metadata.get("provisional") is True
+    assert agent.metadata.get("created_at")
     assert "write_file" not in agent.resolved_tools()
     assert "patch" not in agent.resolved_tools()
 
@@ -357,13 +426,31 @@ def test_auto_create_is_disabled_by_default(tmp_path):
 
 
 def test_delegation_settings_round_trip():
-    from sora_agent.settings import FeatureSettings, Settings
+    from sora_agent.settings import FeatureSettings, Settings, SettingsError
 
     settings = Settings.from_dict(
-        {"setup": {"mode": "advanced"}, "features": {"delegation": {"create_mode": "auto"}}}
+        {
+            "setup": {"mode": "advanced"},
+            "features": {
+                "delegation": {
+                    "create_mode": "auto",
+                    "parallel": False,
+                    "max_parallel": 2,
+                }
+            },
+        }
     )
     assert settings.features.delegation.create_mode == "auto"
+    assert settings.features.delegation.parallel is False
+    assert settings.features.delegation.max_parallel == 2
     assert FeatureSettings.from_dict({"delegation": {"max_per_day": 1}}).delegation.max_per_day == 1
+    clamped = FeatureSettings.from_dict(
+        {"delegation": {"parallel": "off", "max_parallel": 4}}
+    ).delegation
+    assert clamped.parallel is False
+    assert clamped.max_parallel == 4
+    with pytest.raises(SettingsError):
+        FeatureSettings.from_dict({"delegation": {"max_parallel": 9}})
 
 
 def test_specialist_workspace_scopes_file_tools(tmp_path):

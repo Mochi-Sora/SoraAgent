@@ -360,6 +360,8 @@ class DelegationSettings:
     create_mode: str = "user"
     max_agents: int = 20
     max_per_day: int = 3
+    parallel: bool = True
+    max_parallel: int = 4
 
     def __post_init__(self) -> None:
         self.enabled = _as_bool(self.enabled, True)
@@ -369,6 +371,10 @@ class DelegationSettings:
         self.create_mode = mode
         self.max_agents = _as_int(self.max_agents, 20, minimum=1, maximum=200)
         self.max_per_day = _as_int(self.max_per_day, 3, minimum=0, maximum=50)
+        self.parallel = _as_bool(self.parallel, True)
+        self.max_parallel = _as_int(
+            self.max_parallel, 4, minimum=1, maximum=4
+        )
 
     @classmethod
     def from_dict(cls, data: Any) -> DelegationSettings:
@@ -379,6 +385,10 @@ class DelegationSettings:
             create_mode=_as_str(raw.get("create_mode"), base.create_mode),
             max_agents=_as_int(raw.get("max_agents"), base.max_agents),
             max_per_day=_as_int(raw.get("max_per_day"), base.max_per_day),
+            parallel=_as_bool(raw.get("parallel"), base.parallel),
+            max_parallel=_as_int(
+                raw.get("max_parallel"), base.max_parallel
+            ),
         )
 
 

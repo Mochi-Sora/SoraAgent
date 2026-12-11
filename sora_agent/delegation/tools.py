@@ -106,12 +106,13 @@ def register_specialist_tools(
                 prompt=prompt,
                 tools=selected,
                 created_by="main",
+                metadata={
+                    "provisional": True,
+                    "created_at": datetime.now(UTC).isoformat(),
+                },
             )
         except DelegationError as exc:
             return f"error: {exc}"
-        agent.metadata["provisional"] = True
-        agent.metadata["created_at"] = datetime.now(UTC).isoformat()
-        runtime.store.save(agent)
         note = (
             f"Created provisional specialist `{agent.id}` ({agent.name}) with "
             f"tools: {', '.join(selected)}."

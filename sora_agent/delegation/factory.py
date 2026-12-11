@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -135,6 +136,7 @@ class SpecialistAgentRunner:
         provider_retries: int = 2,
         store: DelegationStore | None = None,
         redactor: Callable[[str], str] | None = None,
+        on_event: Any = None,
     ) -> None:
         self.settings = settings
         self.secrets = secrets or {}
@@ -145,6 +147,49 @@ class SpecialistAgentRunner:
         self.provider_retries = provider_retries
         self.store = store or DelegationStore()
         self.redactor = redactor
+        self.on_event = on_event
+        self.last_run: dict[str, Any] | None = None
+        self._cache_lock = threading.Lock()
+        self._provider_cache: dict[tuple[str, str], Any] = {}
+        self._registry_cache: dict[tuple[Any, ...], Any] = {}
+
+    def _cached(self, cache: dict[Any, Any], key: Any, build: Callable[[], Any]) -> Any:
+        with self._cache_lock:
+            if key not in cache:
+                cache[key] = build()
+            return cache[key]
+
+    def _provider_for(self, agent: DelegationAgent) -> Any:
+        return self._cached(
+            self._provider_cache,
+            (agent.provider or "", agent.model or ""),
+            lambda: build_provider(
+                self.settings,
+                self.secrets,
+                kind=agent.provider or None,
+                model=agent.model or None,
+            ),
+        )
+
+    def _registry_for(self, agent: DelegationAgent, workspace: Path) -> ToolRegistry:
+        key = (
+            agent.id,
+            agent.resolved_tools(),
+            agent.provider or "",
+            agent.model or "",
+            str(workspace),
+        )
+        return self._cached(
+            self._registry_cache,
+            key,
+            lambda: build_specialist_registry(
+                self.settings,
+                self.secrets,
+                agent,
+                workspace=workspace,
+                redactor=self.redactor,
+            ),
+        )
 
     def __call__(
         self,
@@ -154,20 +199,9 @@ class SpecialistAgentRunner:
         *,
         approval: Any = None,
     ) -> str:
-        provider = build_provider(
-            self.settings,
-            self.secrets,
-            kind=agent.provider or None,
-            model=agent.model or None,
-        )
+        provider = self._provider_for(agent)
         workspace = self.store.workspace_for(agent)
-        registry = build_specialist_registry(
-            self.settings,
-            self.secrets,
-            agent,
-            workspace=workspace,
-            redactor=self.redactor,
-        )
+        registry = self._registry_for(agent, workspace)
         memory = (
             ReadOnlyMemory(self.memory)
             if agent.memory == "read" and self.memory is not None
@@ -190,6 +224,7 @@ class SpecialistAgentRunner:
             provider_retries=self.provider_retries,
             delegate=True,
             system_prompt=system_prompt,
+            on_event=self.on_event,
             should_stop=lambda: time.monotonic() > deadline,
         )
         task = str(goal or "").strip()
@@ -197,6 +232,12 @@ class SpecialistAgentRunner:
             task += "\n\nContext from the orchestrator:\n" + context.strip()
         result = child.run(task)
         answer = (result.final_answer or result.proposal or "").strip()
+        self.last_run = {
+            "specialist": agent.id,
+            "stop_reason": result.stop_reason,
+            "steps": len(result.steps),
+            "answer": answer,
+        }
         if not answer:
             return f"specialist stopped without a final answer ({result.stop_reason})"
         return answer

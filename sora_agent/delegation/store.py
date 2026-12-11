@@ -8,6 +8,7 @@ import os
 import re
 import tempfile
 from pathlib import Path
+from typing import Any
 
 from .model import SLUG_RE, DelegationAgent, DelegationError
 
@@ -103,6 +104,8 @@ class DelegationStore:
         description: str = "",
         when_to_use: str = "",
         prompt: str,
+        tags: tuple[str, ...] = (),
+        examples: tuple[str, ...] = (),
         tools: tuple[str, ...] = ("research",),
         provider: str = "",
         model: str = "",
@@ -112,6 +115,7 @@ class DelegationStore:
         max_seconds: float = 300.0,
         agent_id: str | None = None,
         created_by: str = "user",
+        metadata: dict[str, Any] | None = None,
     ) -> DelegationAgent:
         slug = slugify(agent_id or name)
         if self.get(slug) is not None:
@@ -122,6 +126,8 @@ class DelegationStore:
             description=description,
             when_to_use=when_to_use,
             prompt=prompt,
+            tags=tuple(tags),
+            examples=tuple(examples),
             provider=provider,
             model=model,
             tools=tuple(tools),
@@ -130,6 +136,7 @@ class DelegationStore:
             max_steps=max_steps,
             max_seconds=max_seconds,
             created_by=created_by,
+            metadata=dict(metadata or {}),
         )
         return self.save(agent)
 

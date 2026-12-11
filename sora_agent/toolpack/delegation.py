@@ -7,10 +7,15 @@ provider or share the parent conversation.
 
 from __future__ import annotations
 
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from typing import Annotated, Any, Protocol
 
 from ..tools import Tool, ToolRegistry
+
+# One process-wide cap across every delegate_task call, on top of the per-call
+# worker bound, so nested or concurrent callers cannot flood the provider.
+_PARALLEL_SLOTS = threading.BoundedSemaphore(4)
 
 
 class DelegateRunner(Protocol):
@@ -53,6 +58,10 @@ def register_delegation_tools(
         except Exception as exc:  # noqa: BLE001 - a child failure is data
             return f"error: subagent failed: {exc}"
 
+    def _run_goal_limited(item: str) -> str:
+        with _PARALLEL_SLOTS:
+            return _run_goal(item)
+
     def delegate_task(
         goal: Annotated[str, "A self-contained goal for one subagent"] = "",
         tasks: Annotated[
@@ -70,7 +79,7 @@ def register_delegation_tools(
                 max_workers=min(workers_cap, len(goals)),
                 thread_name_prefix="sora-delegate",
             ) as pool:
-                results = list(pool.map(_run_goal, goals))
+                results = list(pool.map(_run_goal_limited, goals))
         else:
             results = [_run_goal(item) for item in goals]
         lines = [

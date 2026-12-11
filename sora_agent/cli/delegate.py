@@ -56,6 +56,56 @@ def show(agent_id: str = typer.Argument(..., help="Specialist id")) -> None:
     typer.echo(json.dumps(agent.to_dict(), indent=2, ensure_ascii=False))
 
 
+@app.command("run")
+def run_agent(
+    agent_id: str = typer.Argument(..., help="Specialist id"),
+    goal: str = typer.Argument(..., help="A self-contained goal"),
+    context: str = typer.Option("", "--context", "-c", help="Extra context"),
+) -> None:
+    """Run one specialist goal without opening chat."""
+    from ..approval import ApprovalGate, AutoApprovalGate
+    from ..delegation import SpecialistAgentRunner
+    from ..runtime_setup import approval_mode, build_identity, build_memory
+    from ..settings import SettingsError, load_secrets, load_settings
+
+    store = _store()
+    agent = store.get(agent_id)
+    if agent is None:
+        ui.error(f"No specialist with id {agent_id!r}.")
+        raise typer.Exit(1)
+    try:
+        settings = load_settings()
+        secrets = load_secrets()
+    except SettingsError as exc:
+        ui.error(str(exc))
+        raise typer.Exit(1) from exc
+    if settings is None:
+        ui.error("No configuration found; run `sora setup` first.")
+        raise typer.Exit(1)
+    identity = build_identity(settings)
+    memory = build_memory(settings, identity, secrets)
+    gate = AutoApprovalGate() if approval_mode(settings) == "off" else ApprovalGate()
+    runner = SpecialistAgentRunner(
+        settings,
+        secrets,
+        memory=memory,
+        approval=gate,
+        store=store,
+        redactor=getattr(identity, "redact_for_memory", None),
+    )
+    try:
+        result = runner(agent, goal, context)
+    except Exception as exc:  # CLI boundary
+        ui.error(f"specialist failed: {exc}")
+        raise typer.Exit(1) from exc
+    typer.echo(result)
+    if runner.last_run:
+        ui.hint(
+            f"stop={runner.last_run['stop_reason']} "
+            f"steps={runner.last_run['steps']}"
+        )
+
+
 @app.command("create")
 def create(
     name: str = typer.Option(..., "--name", "-n", help="Display name"),
@@ -66,6 +116,10 @@ def create(
         "", "--prompt-file", help="Read the system prompt from a file"
     ),
     agent_id: str = typer.Option("", "--id", help="Stable slug (defaults to name)"),
+    tags: str = typer.Option("", "--tags", help="Comma-separated routing tags"),
+    examples: str = typer.Option(
+        "", "--examples", help="Comma-separated example requests"
+    ),
     tools: str = typer.Option(
         "research", "--tools", "-t", help="Comma-separated packs or tool names"
     ),
@@ -94,6 +148,10 @@ def create(
             description=description,
             when_to_use=when,
             prompt=prompt,
+            tags=tuple(item.strip() for item in tags.split(",") if item.strip()),
+            examples=tuple(
+                item.strip() for item in examples.split(",") if item.strip()
+            ),
             tools=selected,
             provider=provider,
             model=model,

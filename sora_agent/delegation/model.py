@@ -36,6 +36,14 @@ class DelegationError(ValueError):
     """A specialist manifest is invalid."""
 
 
+def _as_str_tuple(value: Any) -> tuple[str, ...]:
+    if isinstance(value, str):
+        value = value.split(",")
+    if not isinstance(value, (list, tuple)):
+        return ()
+    return tuple(str(item).strip() for item in value if str(item).strip())
+
+
 @dataclass
 class DelegationAgent:
     id: str
@@ -43,6 +51,8 @@ class DelegationAgent:
     description: str = ""
     when_to_use: str = ""
     prompt: str = ""
+    tags: tuple[str, ...] = ()
+    examples: tuple[str, ...] = ()
     provider: str = ""
     model: str = ""
     tools: tuple[str, ...] = ("research",)
@@ -109,7 +119,15 @@ class DelegationAgent:
 
     def routing_text(self) -> str:
         return " ".join(
-            part for part in (self.name, self.description, self.when_to_use) if part
+            part
+            for part in (
+                self.name,
+                self.description,
+                self.when_to_use,
+                " ".join(self.tags),
+                " ".join(self.examples),
+            )
+            if part
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -119,6 +137,8 @@ class DelegationAgent:
             "description": self.description,
             "when_to_use": self.when_to_use,
             "prompt": self.prompt,
+            **({"tags": list(self.tags)} if self.tags else {}),
+            **({"examples": list(self.examples)} if self.examples else {}),
             "provider": self.provider,
             "model": self.model,
             "tools": list(self.tools),
@@ -145,6 +165,8 @@ class DelegationAgent:
             description=str(data.get("description", "")).strip(),
             when_to_use=str(data.get("when_to_use", "")).strip(),
             prompt=str(data.get("prompt", "")).strip(),
+            tags=_as_str_tuple(data.get("tags")),
+            examples=_as_str_tuple(data.get("examples")),
             provider=str(data.get("provider", "")).strip(),
             model=str(data.get("model", "")).strip(),
             tools=tuple(

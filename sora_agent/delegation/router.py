@@ -51,7 +51,7 @@ def rank(
                 0.25 + 0.75 * len(doc) / max(1.0, average_length)
             )
             score += idf * (frequency * 2.2) / denominator
-        if agent.name.lower() in lowered:
+        if len(agent.name.strip()) >= 4 and agent.name.lower() in lowered:
             score += 2.0
         if agent.when_to_use and agent.when_to_use.lower() in lowered:
             score += 1.5

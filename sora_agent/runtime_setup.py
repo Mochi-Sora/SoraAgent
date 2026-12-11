@@ -340,8 +340,9 @@ def build_registry(
         enable_specialists=delegation.enabled,
         # Concurrent subagents share the approval gate; only run them in
         # parallel when no human prompt can be triggered.
-        delegation_parallel=approval_mode(settings) == "off",
-        delegation_max_parallel=4,
+        delegation_parallel=delegation.parallel
+        and approval_mode(settings) == "off",
+        delegation_max_parallel=delegation.max_parallel,
     )
     return registry
 
