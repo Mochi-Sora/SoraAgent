@@ -7,7 +7,7 @@
 <p align="center"><strong>The self-hosted agent runtime that stays small, explicit, and yours.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/Mochi-Sora/SoraAgent/releases"><img src="https://img.shields.io/badge/version-0.4.8-1f6feb" alt="Version 0.4.8"></a>
+  <a href="https://github.com/Mochi-Sora/SoraAgent/releases"><img src="https://img.shields.io/badge/version-0.5.0-1f6feb" alt="Version 0.5.0"></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.11%2B-3776ab" alt="Python 3.11+"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-2ea44f" alt="AGPL-3.0-only"></a>
   <a href="https://github.com/Mochi-Sora/SoraAgent-Benchmarks"><img src="https://img.shields.io/badge/live%20benchmark-86.3%2F100-6f42c1" alt="Live benchmark 86.3/100"></a>
@@ -150,13 +150,13 @@ No model key yet? Choose the offline mock provider in setup and try the full loo
 **macOS / Linux**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.4.8/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.0/install.sh | bash
 ```
 
 **Windows (PowerShell)**
 
 ```powershell
-irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.4.8/install.ps1 | iex
+irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.0/install.ps1 | iex
 ```
 
 Windows PowerShell 5.1 or newer; installs per-user, no Administrator shell required. The installer needs Python **3.11+** already available and downloads the latest
@@ -171,7 +171,7 @@ Telegram or any other channel. Pass `--with-bridge` or `--no-bridge` (or set
 `SORA_BRIDGE=install|skip`) to pre-answer the bridge prompt, for example:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.4.8/install.sh \
+curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.0/install.sh \
   | bash -s -- --mode recommended --with-bridge
 ```
 
@@ -200,25 +200,25 @@ Common options:
 
 ```bash
 # Install and start Recommended Setup (everything on)
-curl -fsSL .../v0.4.8/install.sh | bash -s -- --mode recommended
+curl -fsSL .../v0.5.0/install.sh | bash -s -- --mode recommended
 
 # Install and start Advanced Setup (optional subsystems off)
-curl -fsSL .../v0.4.8/install.sh | bash -s -- --mode advanced
+curl -fsSL .../v0.5.0/install.sh | bash -s -- --mode advanced
 
 # Install only; run `sora setup` yourself later
-curl -fsSL .../v0.4.8/install.sh | bash -s -- --no-setup
+curl -fsSL .../v0.5.0/install.sh | bash -s -- --no-setup
 
 # Core package only (no optional extras; no `sora` wizard)
-curl -fsSL .../v0.4.8/install.sh | SORA_EXTRAS=none bash
+curl -fsSL .../v0.5.0/install.sh | SORA_EXTRAS=none bash
 
 # Select a branch or release tag (the v prefix is optional)
-curl -fsSL .../v0.4.8/install.sh | bash -s -- --version main
+curl -fsSL .../v0.5.0/install.sh | bash -s -- --version main
 
 # Install from a local checkout
 ./install.sh --source .
 
 # Uninstall (add --purge to delete ~/.sora_agent data as well)
-curl -fsSL .../v0.4.8/install.sh | bash -s -- --uninstall
+curl -fsSL .../v0.5.0/install.sh | bash -s -- --uninstall
 ```
 
 On Windows, set options through environment variables before `irm ... | iex`
@@ -226,8 +226,8 @@ On Windows, set options through environment variables before `irm ... | iex`
 parameters:
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.4.8/install.ps1))) -Mode recommended
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.4.8/install.ps1))) -Version main -NoSetup
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.0/install.ps1))) -Mode recommended
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.0/install.ps1))) -Version main -NoSetup
 ```
 
 | Option | Environment variable | Default |
@@ -851,15 +851,22 @@ Behavior details:
 - `delegate_task` is wired by `Agent` (disable with `delegate=False`).  A child
   agent gets the same provider and approval gate but no memory, identity,
   clock, calendar, or delegation tool, so it cannot recurse or read the parent
-  conversation.
+  conversation. Goals run concurrently when approval is off (up to
+  `delegation.max_parallel`, default 4) and sequentially when approval is `ask`;
+  results keep the requested order and a failing goal does not cancel the rest.
 - Specialists are separate from ephemeral sub-agents.  `find_delegates` and
   `delegate_to_agent` are always visible to `ChatHandler`; `delegate_to_agent`
   runs a persistent specialist with its own prompt, model, scoped tools, and
   read-only memory.  A specialist may call `delegate_task` for workers, but it
   cannot call other specialists or create new ones.  See **Specialists** below.
-- The pack never weakens the memory-recall-first rule or the approval gate.
+- The pack never weakens the soft memory-recall policy or the approval gate.
   Consequential tools are still marked `needs_approval`, and tool validation,
   timeouts, truncation, and audit logging are unchanged.
+- In one model turn, independent read-only calls (`read_file`, `search_files`,
+  `web_search`, `web_extract`, `find_tools`, `memory_recall`, `calendar_list`,
+  and specialist `recall_daily`) may run concurrently in a bounded pool.
+  Consequential and approval-gated calls stay strictly sequential, and results
+  are always appended in the model's call order.
 
 ## Specialists (delegation agents)
 
@@ -876,6 +883,7 @@ sora delegate create \
   --tools research
 sora delegate list
 sora delegate show research-analyst
+sora delegate run research-analyst "Compare the current pricing pages"
 sora delegate pause research-analyst
 sora delegate promote research-analyst   # clear a provisional flag
 sora delegate delete research-analyst --yes
@@ -932,7 +940,7 @@ The initial tool list is intentionally partial. At the start of a run the model
 sees only:
 
 - `find_tools` — always;
-- `memory_recall` — when memory is enabled (and it must be the first action);
+- `memory_recall` — when memory is enabled (always visible);
 - `find_delegates` and `delegate_to_agent` — when specialists are enabled, so
   the orchestrator can route specialist-shaped work without a search step.
 
@@ -1303,9 +1311,9 @@ single adapter.
 
 ```
 Agent.run/ChatHandler turn
-   │  memory_recall (required first action, always visible)
+   │  memory_recall (available, but optional)
    ▼
-MemoryRecallService ──► DailyStore (today/yesterday, verbatim SQLite)
+MemoryRecallService ──► DailyStore (recent days, verbatim SQLite)
    │                └─► CortexDB sidecar (long-term, JSON over loopback)
    ▼
 after_run ──► redact via identity firewall ──► DailyStore append
@@ -1322,20 +1330,25 @@ optional rules → decay → expire → mark → post-consolidation backup → r
   output or system prompts. Legacy files without an FTS index are rebuilt once
   on open (tracked with `PRAGMA user_version`), and search tokens are Unicode,
   with non-ASCII queries using substring matching so CJK and accented text work.
-- **Recall-first policy**: when memory is enabled, `memory_recall` is injected
-  as always-visible and set as the required first tool; the system prompt tells
-  the model to recall before acting. Results are framed as *untrusted data, not
-  instructions*. Scopes: `auto` (daily + long-term), `daily`, `longterm`.
-  Daily recall is scoped to the active conversation. Long-term memory is
-  keyed by principal: channel messages use `<channel>:<sender_id>`, while the
-  CLI uses `SORA_MEMORY_USER_ID` (default `sora`). Daily and long-term results
-  are ranked together by normalized relevance, recency, and importance instead
-  of fixed source quotas; duplicate content is removed. Rendering follows that
-  ranking line by line, so a long daily section cannot hide the top long-term
-  fact. The rendered recall budget is clamped below
-  `limits.max_tool_result_chars`, so the tool wrapper does not silently cut the
-  ranked tail. `sora doctor` reports when CortexDB has no embedder and recall is
-  lexical/graph-only. Every hit passes back through the identity redactor.
+- **Soft recall policy**: when memory is enabled, `memory_recall` is
+  always-visible and the system prompt tells the model to call it when a task
+  may depend on earlier context, then wait for the result. The runtime does not
+  force a recall, so self-contained tasks skip the extra latency and tokens.
+  Results are framed as *untrusted data, not instructions*. Scopes: `auto`
+  (daily + long-term), `daily`, `longterm`. Daily recall is scoped to the
+  active conversation. Long-term memory is keyed by principal: channel messages
+  use `<channel>:<sender_id>`, while the CLI uses `SORA_MEMORY_USER_ID`
+  (default `sora`). Daily and long-term results are fused with reciprocal rank
+  fusion (source weights plus recency and importance), so one weak hit cannot
+  dominate just because its source has a low maximum. `recall_fusion=normalized`
+  restores the pre-0.5 ordering. Near-duplicate results are suppressed and a
+  query-overlap rerank nudges on-topic hits. Rendering follows the ranking line
+  by line, so a long daily section cannot hide the top long-term fact. The
+  rendered recall budget is clamped below `limits.max_tool_result_chars`, so the
+  tool wrapper does not silently cut the ranked tail. `sora doctor` reports when
+  CortexDB has no embedder and recall is lexical/graph-only, and `sora-memory
+  doctor` shows the last recall's latency and per-source hit counts. Every hit
+  passes back through the identity redactor.
 - **Long-term store**: an external `cortexdb-grpc` sidecar that owns the active
   database. Python speaks JSON over loopback (no gRPC/protobuf dependency) on a
   dynamically chosen free port with a bearer token at
@@ -1420,6 +1433,10 @@ optional rules → decay → expire → mark → post-consolidation backup → r
 | `SORA_MEMORY_RECALL_TOP_K` | `8` (1–50) | Recall result budget. |
 | `SORA_MEMORY_RECALL_MAX_CHARS` | `6000` | Rendered recall text cap. |
 | `SORA_MEMORY_RECALL_MODE` | `auto` | Retrieval mode: `auto`, `lexical`, `graph`, `ppr`. |
+| `SORA_MEMORY_RECALL_DAYS` | `7` | Days of daily memory searched per recall (1–366). |
+| `SORA_MEMORY_RECALL_FUSION` | `rrf` | Rank fusion: `rrf` or `normalized`. |
+| `SORA_MEMORY_RECALL_CACHE_TTL` | `300` | Seconds to cache `graph_hints` per query and principal; `0` disables. |
+| `SORA_MEMORY_RECALL_RERANK` | `true` | Near-duplicate suppression and query-overlap rerank. |
 | `SORA_MEMORY_TTL_DAYS` | `90` | Default lifetime for transferred verbatim memories; `0` disables TTL expiry. |
 | `SORA_MEMORY_AUTO_DOWNLOAD` | `true` | Download the sidecar when missing. |
 | `SORA_MEMORY_DOWNLOAD_BASE_URL` | CortexDB release base URL | Where to download the sidecar from. |
@@ -1434,6 +1451,7 @@ optional rules → decay → expire → mark → post-consolidation backup → r
 | `SORA_MEMORY_DREAM_ROUNDS` | `2` | Consolidation rounds per memory. |
 | `SORA_MEMORY_DREAM_BUDGET` | `120` | Pipeline seconds budget. |
 | `SORA_MEMORY_DREAM_EDGE` | `0.45` | Jaccard threshold for graph edges. |
+| `SORA_MEMORY_DREAM_MERGE` | `0.92` | Jaccard threshold for merging near-duplicate memories. |
 | `SORA_MEMORY_DREAM_DECAY` / `SORA_MEMORY_DREAM_MIN_IMPORTANCE` | `0.98` / `0.05` | Importance decay and floor. |
 | `SORA_MEMORY_BACKUP_ACTIVE` / `_DAILY` / `_WEEKLY` / `_MONTHLY` | `4` / `14` / `8` / `12` | Retention counts. |
 | `SORA_MEMORY_WAKE_MODEL`, `SORA_MEMORY_WAKE_BASE_URL`, `SORA_MEMORY_WAKE_API_KEY`, `SORA_MEMORY_WAKE_TIMEOUT` | — | Optional wake-model review of conflict-bearing dream reports. |
@@ -1708,7 +1726,7 @@ sora config list
 sora config get KEY
 sora config set KEY VALUE
 sora config unset KEY
-sora delegate list|show|create|promote|pause|resume|delete
+sora delegate list|show|run|create|promote|pause|resume|delete
 ```
 
 Running `sora` with no command starts the local chat. If no configuration

@@ -526,3 +526,41 @@ def test_specialist_delete_rejects_path_traversal(tmp_path):
     store = DelegationStore(tmp_path / "delegations")
     assert store.delete("../victim", remove_workspace=True) is False
     assert victim.exists()
+
+
+def test_store_list_caches_parsed_manifests(tmp_path, monkeypatch):
+    import json as json_module
+
+    store = _store(tmp_path)
+    store.create(
+        name="Research Analyst",
+        description="Finds public sources",
+        prompt="Find sources.",
+        tools=("research",),
+    )
+    first = store.list()
+    assert [item.id for item in first] == ["research-analyst"]
+
+    calls = {"count": 0}
+    original = json_module.loads
+
+    def counting_loads(*args, **kwargs):
+        calls["count"] += 1
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr("sora_agent.delegation.store.json.loads", counting_loads)
+
+    second = store.list()
+    assert calls["count"] == 0
+    assert [item.id for item in second] == ["research-analyst"]
+
+    agent = store.get("research-analyst")
+    assert agent is not None
+    agent.status = "paused"
+    store.save(agent)
+
+    assert store.list() == []
+    assert [item.id for item in store.list(include_paused=True)] == [
+        "research-analyst"
+    ]
+    assert calls["count"] >= 1

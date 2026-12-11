@@ -90,6 +90,13 @@ class CortexDBClient:
         with contextlib.suppress(Exception):  # closing a broken socket is best-effort
             conn.close()
 
+    def close(self) -> None:
+        """Drop pooled connections. Safe to call more than once."""
+        with self._idle_lock:
+            idle, self._idle = self._idle, []
+        for conn in idle:
+            self._discard(conn)
+
     def _perform(
         self,
         conn: http.client.HTTPConnection,

@@ -235,6 +235,7 @@ class FindToolsTool(Tool):
 
     name = FIND_TOOLS_NAME
     needs_approval = False
+    read_only = True
     description = (
         "Discover tools. Call with `need` in plain language to preview the "
         "closest matches; the preview does not load them. Then call with "

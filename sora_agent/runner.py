@@ -14,6 +14,7 @@ import random
 import time
 import uuid
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -101,6 +102,9 @@ class RunSpec:
     required_first_tool: str | None = None
     # Called for each observable moment.  An observer must never affect a run.
     on_event: Callable[[RunEvent], None] | None = None
+    # Read-only calls in one turn may run concurrently.  Tools opt in with
+    # ``read_only=True``; consequential calls stay strictly sequential.
+    parallel_read_only: bool = True
     # One random boundary per run, reused for every untrusted tool observation.
     boundary: str = ""
 
@@ -273,25 +277,29 @@ class Runner:
             results = []
             stopped = ""
             for call in execute_calls:
-                if cancelled():
-                    stopped = "cancelled"
-                    break
                 signature = _call_signature(call)
                 if signature in seen_calls:
                     metrics.redundant_tool_calls += 1
                 seen_calls.add(signature)
-                tool_started = time.monotonic()
-                try:
-                    result = self.executor.execute(call)
-                except Exception as exc:  # noqa: BLE001 - never lose a tool message
-                    result = ToolResult(
-                        call=call,
-                        content=f"tool executor failed: {exc}",
-                        is_error=True,
-                        stopped=True,
-                        stop_reason="tool_error",
+            outcomes: list[tuple[ToolResult, float]] = []
+            if (
+                not recall_turn
+                and spec.parallel_read_only
+                and len(execute_calls) > 1
+                and not cancelled()
+                and self._can_parallel(execute_calls)
+            ):
+                outcomes = self._execute_parallel(execute_calls)
+            else:
+                for call in execute_calls:
+                    if cancelled():
+                        stopped = "cancelled"
+                        break
+                    tool_started = time.monotonic()
+                    outcomes.append(
+                        (self._safe_execute(call), time.monotonic() - tool_started)
                     )
-                tool_duration = time.monotonic() - tool_started
+            for result, tool_duration in outcomes:
                 metrics.tool_calls += 1
                 metrics.tool_duration += tool_duration
                 if result.executed:
@@ -306,7 +314,7 @@ class Runner:
                     RunEvent(
                         "tool_finished",
                         step=index,
-                        name=call.name,
+                        name=result.call.name,
                         duration=tool_duration,
                         ok=not result.is_error,
                         detail=result.stop_reason,
@@ -377,6 +385,65 @@ class Runner:
             run_id=run_id,
             required_first_tool=required or None,
         )
+
+    def _can_parallel(self, calls: list[ToolCall]) -> bool:
+        registry = getattr(self.executor, "registry", None)
+        if registry is None:
+            return False
+        for call in calls:
+            try:
+                tool = registry.get(call.name)
+            except KeyError:
+                return False
+            if not getattr(tool, "read_only", False):
+                return False
+            if getattr(tool, "dedupe", False):
+                return False
+            if getattr(tool, "needs_approval", False):
+                return False
+        return True
+
+    def _safe_execute(self, call: ToolCall) -> ToolResult:
+        try:
+            return self.executor.execute(call)
+        except Exception as exc:  # noqa: BLE001 - never lose a tool message
+            return ToolResult(
+                call=call,
+                content=f"tool executor failed: {exc}",
+                is_error=True,
+                stopped=True,
+                stop_reason="tool_error",
+            )
+
+    def _execute_parallel(
+        self, calls: list[ToolCall]
+    ) -> list[tuple[ToolResult, float]]:
+        """Run independent read-only calls concurrently, keeping call order."""
+        results: list[ToolResult | None] = [None] * len(calls)
+        started = [0.0] * len(calls)
+        finished = [0.0] * len(calls)
+        with ThreadPoolExecutor(max_workers=min(4, len(calls))) as pool:
+            pending = {}
+            for index, call in enumerate(calls):
+                started[index] = time.monotonic()
+                pending[pool.submit(self._safe_execute, call)] = index
+            for future in as_completed(pending):
+                index = pending[future]
+                results[index] = future.result()
+                finished[index] = time.monotonic()
+        out: list[tuple[ToolResult, float]] = []
+        for index, call in enumerate(calls):
+            result = results[index]
+            if result is None:  # defensive: as_completed fills every slot
+                result = ToolResult(
+                    call=call,
+                    content="tool execution did not return",
+                    is_error=True,
+                    stopped=True,
+                    stop_reason="tool_error",
+                )
+            out.append((result, finished[index] - started[index]))
+        return out
 
 
 def _skipped_results(

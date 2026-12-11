@@ -111,6 +111,7 @@ def build_specialist_registry(
                 recall_daily,
                 "recall_daily",
                 "Search this specialist's recent daily stores.",
+                read_only=True,
                 aliases=("daily log", "specialist memory", "recall today"),
             )
         )

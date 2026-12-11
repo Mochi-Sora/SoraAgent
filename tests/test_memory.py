@@ -391,8 +391,13 @@ def test_cortexdb_client_rest_and_pagination() -> None:
         assert recall_payload["disable_knowledge"] is True
         assert recall_payload["entity_names"] == ["Alice"]
         assert recall_payload["plan"] == {"entity_names": ["Alice"]}
-        with pytest.raises(CortexDBError):
-            CortexDBClient("127.0.0.1:" + str(port), token="wrong").info()
+        bad = CortexDBClient("127.0.0.1:" + str(port), token="wrong")
+        try:
+            with pytest.raises(CortexDBError):
+                bad.info()
+        finally:
+            bad.close()
+        client.close()
     finally:
         server.shutdown()
         server.server_close()
@@ -1828,11 +1833,14 @@ def test_daily_store_upgrades_legacy_schema_version(tmp_path: Path) -> None:
     store = DailyStore(tmp_path, clock=lambda: moment)
     store.append("user", "schema upgrade probe")
 
-    with sqlite3.connect(str(store.path_for(moment.date()))) as conn:
+    conn = sqlite3.connect(str(store.path_for(moment.date())))
+    try:
         assert int(conn.execute("PRAGMA user_version").fetchone()[0]) == 3
         rows = conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table'"
         ).fetchall()
+    finally:
+        conn.close()
     names = {row[0] for row in rows}
     assert "messages_fts" in names
 
@@ -1842,8 +1850,11 @@ def test_daily_store_uses_trigram_for_cjk_when_available(tmp_path: Path) -> None
     store = DailyStore(tmp_path, clock=lambda: moment)
     store.append("user", "本日のデプロイは月曜日です。")
 
-    with sqlite3.connect(str(store.path_for(moment.date()))) as conn:
+    conn = sqlite3.connect(str(store.path_for(moment.date())))
+    try:
         has_trigram = store._has_table(conn, "messages_fts_tri")
+    finally:
+        conn.close()
     if not has_trigram:
         pytest.skip("SQLite built without the trigram tokenizer")
 
@@ -1859,6 +1870,7 @@ def test_cortexdb_client_caches_health_probes() -> None:
         assert client.health() is True
         assert client.health() is True
         assert server.health_calls == 1
+        client.close()
     finally:
         server.shutdown()
         server.server_close()

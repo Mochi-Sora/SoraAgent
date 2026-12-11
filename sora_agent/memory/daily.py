@@ -249,20 +249,29 @@ class DailyStore:
         existing = [
             day for day in wanted if self.path_for(day).exists()
         ]
+        quoted = ['"' + token.replace('"', '""') + '"' for token in tokens[:16]]
+        expressions = (
+            " AND ".join(quoted),
+            " OR ".join(quoted),
+        )
         hits: list[DailyHit] = []
         if len(existing) >= _PARALLEL_DAYS:
             # Daily files are independent databases, so a bounded pool is safe
             # and keeps a 7-day window off the critical path.
             with ThreadPoolExecutor(max_workers=min(4, len(existing))) as pool:
                 results = pool.map(
-                    lambda day: self._search_day(day, tokens, limit, scope),
+                    lambda day: self._search_day(
+                        day, tokens, limit, scope, expressions
+                    ),
                     existing,
                 )
                 for day_hits in results:
                     hits.extend(day_hits)
         else:
             for day in existing:
-                hits.extend(self._search_day(day, tokens, limit, scope))
+                hits.extend(
+                    self._search_day(day, tokens, limit, scope, expressions)
+                )
         hits.sort(key=lambda hit: hit.score, reverse=True)
         return hits[:limit]
 
@@ -272,18 +281,26 @@ class DailyStore:
         tokens: Sequence[str],
         limit: int,
         session_ids: Sequence[str] = (),
+        expressions: Sequence[str] = (),
     ) -> list[DailyHit]:
         path = self.path_for(day)
         with self._open(path) as conn:
             if self.use_fts and self._has_fts(conn):
                 if all(token.isascii() for token in tokens):
-                    hits = self._search_fts(conn, day, tokens, limit, session_ids)
+                    hits = self._search_fts(
+                        conn, day, limit, session_ids, expressions
+                    )
                 elif (
                     all(len(token) >= 3 for token in tokens)
                     and self._has_table(conn, "messages_fts_tri")
                 ):
                     hits = self._search_fts(
-                        conn, day, tokens, limit, session_ids, table="messages_fts_tri"
+                        conn,
+                        day,
+                        limit,
+                        session_ids,
+                        expressions,
+                        table="messages_fts_tri",
                     )
                 else:
                     hits = []
@@ -295,16 +312,11 @@ class DailyStore:
         self,
         conn: sqlite3.Connection,
         day: date,
-        tokens: Sequence[str],
         limit: int,
         session_ids: Sequence[str] = (),
+        expressions: Sequence[str] = (),
         table: str = "messages_fts",
     ) -> list[DailyHit]:
-        quoted = ['"' + token.replace('"', '""') + '"' for token in tokens[:16]]
-        expressions = [
-            " AND ".join(quoted),
-            " OR ".join(quoted),
-        ]
         for expr in expressions:
             try:
                 scoped = ""

@@ -463,12 +463,14 @@ def register_web_tools(registry: ToolRegistry, config: Any) -> list[Tool]:
             web_search,
             "web_search",
             "Search the web for current information. Requires a configured search backend.",
+            read_only=True,
             aliases=("search web", "internet search", "google", "tavily", "brave"),
         ),
         Tool(
             web_extract,
             "web_extract",
             "Fetch a public HTTP(S) page and return readable text. Use instead of raw curl.",
+            read_only=True,
             aliases=("extract url", "read webpage", "fetch url", "browse page"),
         ),
     ]

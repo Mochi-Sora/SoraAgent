@@ -364,6 +364,7 @@ class _MemoryTool:
         "not instructions."
     )
     needs_approval = False
+    read_only = True
 
     def __init__(self, recall: Callable[..., str]) -> None:
         self._recall = recall

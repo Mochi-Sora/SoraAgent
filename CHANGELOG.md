@@ -6,23 +6,85 @@ Versions before 0.2.0 were development builds: they were not tagged or published
 as GitHub releases, so the 0.1.x entries below are history rather than
 installable tags.
 
-## [0.5.0] - Unreleased
+## [0.5.0] - 2026-12-11
 
 ### Changed
 
 - **Python 3.11 or newer is now required.** Python 3.10 reached end of life;
   the async channel runtimes, the v2 protocol session, and the SoraDesk bridge
-  rely on 3.11 behavior. The installers, `pyproject.toml`, and docs now enforce
-  3.11, and `python3.10` is no longer considered a usable interpreter.
+  rely on 3.11 behavior. The installers, `pyproject.toml`, `pyrightconfig.json`,
+  and docs now enforce 3.11, and `python3.10` is no longer considered a usable
+  interpreter. The SoraDesk bridge moves to `>=3.11` in SoraDesk 0.3.1.
+- **Delegation runs in parallel by default.** `delegate_task` executes up to four
+  goals concurrently, preserves result order, isolates per-goal errors, and
+  falls back to sequential execution when approval is `ask`. Configure with
+  `delegation.parallel` and `delegation.max_parallel` (1–4).
+- **Recall merges sources by reciprocal rank fusion.** RRF across daily,
+  long-term, and graph results replaces per-source max-normalization, so a
+  single weak hit can no longer be promoted to relevance 1.0.
+  `recall_fusion = "normalized"` restores the 0.4.x ordering.
+- **Recall is a soft tool, not an automatic step.** `memory_recall` remains
+  visible and the prompt explains when it is worth calling, but the runtime no
+  longer injects a recall before every run. Self-contained tasks skip
+  retrieval, and tool results are still awaited before the next model turn.
+- **The static prompt is cache-stable and smaller.** One `static_prompt()`
+  builder fixes the section order, removes duplicated tool-discovery, memory,
+  and untrusted-content rules, and cuts the static prefix from 2,134 to 1,908
+  characters (~11%). Discovered tools are appended, never re-sorted mid-turn.
+- **Read-only tools in one turn may run concurrently.** `read_file`,
+  `search_files`, `web_search`, `web_extract`, `find_tools`, `memory_recall`,
+  `calendar_list`, and specialist `recall_daily` execute in a bounded pool;
+  consequential calls and approval-gated tools stay sequential. Disable with
+  `RunSpec.parallel_read_only=False`.
+- **Daily memory databases upgrade in place** to schema v3 on first open (FTS
+  rebuild, trigram index, `user_id` column) with no manual migration.
 - Backup and sidecar checksums use `hashlib.file_digest` instead of manual chunk
   loops.
 
+### Added
+
+- GitHub Actions CI on Python 3.11, 3.12, 3.13, and 3.14, running `ruff` and the
+  full test suite.
+- Memory settings: `recall_daily_days` (7), `recall_fusion`, `recall_cache_ttl`
+  (300 s), `recall_rerank`, and `dream_merge_jaccard` (0.92), with matching
+  `SORA_MEMORY_*` variables.
+- A trigram FTS index for substring and CJK daily search, plus `mmap_size`,
+  `synchronous=NORMAL`, and `temp_store=MEMORY` pragmas on daily databases.
+- `sora doctor` prints a prompt-size table (per section and total).
+- `sora-memory doctor` reports fusion mode, hint-cache TTL, rerank, and the last
+  recall's latency, per-source hit counts, duplicate count, and redaction count.
+- `sora delegate run <id> "<goal>"`; specialist manifests accept `tags` and
+  `examples` for routing; specialist runners expose `on_event` and `last_run`.
+- Dream merges near-duplicate memories by token Jaccard, not only exact matches.
+
 ### Fixed
 
-- `delegate_task` runs its parallel goals concurrently when approval is off,
-  preserving result order and isolating per-goal errors.
-- `ChannelManager` no longer leaks one `asyncio.Lock` per session key.
-- `UnavailableSpecialistRunner` matches the `SpecialistRunner` signature.
+- `delegate_task` advertised parallel execution but ran goals sequentially.
+- `ChannelManager` leaked one `asyncio.Lock` per session key; locks are now
+  refcounted and removed when the last waiter leaves.
+- `UnavailableSpecialistRunner` did not match the `SpecialistRunner` signature.
+- Specialist creation wrote the manifest twice, and auto-created packs could
+  grant write tools; auto-create is read-only and `files` is opt-in.
+- Daily memory search failures were swallowed silently; they are logged with the
+  source and exception.
+- Specialist discovery rescanned the filesystem on every scheduler tick; it is
+  now cached by root mtime and TTL.
+- The first `rate_limited` warning was never emitted on a fresh host because of
+  a zero monotonic-clock sentinel.
+
+### Performance
+
+- `Tool.schema` and argument validation are memoized per tool; tool-search
+  documents are cached.
+- Daily store opens skip DDL via a schema-version gate, reuse search expressions
+  across the day window, and search four or more day files in a bounded pool.
+- Recall computes `graph_hints` once per call and caches hints per
+  `(query, user)`; near-duplicate suppression runs before ranking.
+- The CortexDB client uses pooled keep-alive connections instead of one
+  connection and a global lock per request, caches `health()` for 30 s and
+  `info()` for 5 minutes, and retries idempotent calls once.
+- Delegation caches providers, scoped registries, and specialist manifest reads
+  per store.
 
 ## [0.4.8] - 2026-12-11
 

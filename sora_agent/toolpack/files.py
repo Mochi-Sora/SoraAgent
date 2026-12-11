@@ -169,6 +169,7 @@ def register_file_tools(registry: ToolRegistry, config: Any) -> list[Tool]:
             read_file,
             "read_file",
             "Read a text file with line numbers and pagination. Use instead of cat/head/tail.",
+            read_only=True,
             aliases=("read file", "open file", "cat", "view file"),
         ),
         Tool(
@@ -191,6 +192,7 @@ def register_file_tools(registry: ToolRegistry, config: Any) -> list[Tool]:
             search_files,
             "search_files",
             "Search file contents by regex or find files by glob. Use instead of grep/rg/find.",
+            read_only=True,
             aliases=("search files", "grep", "find files", "ripgrep"),
         ),
     ]

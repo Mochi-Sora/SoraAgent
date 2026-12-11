@@ -761,6 +761,7 @@ def register_calendar_tools(
                     name,
                     description,
                     aliases=aliases,
+                    read_only=name == "calendar_list",
                     needs_approval=name
                     in {
                         "calendar_add_event",

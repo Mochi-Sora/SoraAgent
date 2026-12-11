@@ -45,6 +45,7 @@ class Tool:
         description: str,
         needs_approval: bool = False,
         isolated: bool = False,
+        read_only: bool = False,
         requires: tuple[str, ...] = (),
         aliases: tuple[str, ...] = (),
         dedupe: bool = False,
@@ -54,6 +55,8 @@ class Tool:
         self.description = description
         self.needs_approval = needs_approval
         self.isolated = isolated
+        #: Safe to run concurrently with other read-only tools in one turn.
+        self.read_only = bool(read_only)
         self.requires = tuple(str(item) for item in requires)
         self.dedupe = bool(dedupe)
         #: Extra trigger words for lexical tool search (for example
@@ -359,13 +362,19 @@ class ToolExecutor:
 
 
 def _validate_arguments(tool: Any, arguments: dict[str, Any]) -> None:
-    target = getattr(tool, "fn", None) or getattr(tool, "call", None)
-    if target is None:
-        return
-    try:
-        signature = inspect.signature(target)
-    except (TypeError, ValueError):
-        return
+    signature = getattr(tool, "_validate_signature", None)
+    if signature is None:
+        target = getattr(tool, "fn", None) or getattr(tool, "call", None)
+        if target is None:
+            return
+        try:
+            signature = inspect.signature(target)
+        except (TypeError, ValueError):
+            return
+        try:
+            tool._validate_signature = signature
+        except AttributeError:
+            pass
     signature.bind(**arguments)
 
 

@@ -32,6 +32,9 @@ class DelegationStore:
 
     def __init__(self, root: str | Path | None = None) -> None:
         self.root = Path(root).expanduser() if root else default_root()
+        self._cache_key: tuple[tuple[str, int, int], ...] | None = None
+        self._cache_active: list[DelegationAgent] = []
+        self._cache_all: list[DelegationAgent] = []
 
     def ensure(self) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
@@ -46,17 +49,46 @@ class DelegationStore:
     def list(self, *, include_paused: bool = False) -> list[DelegationAgent]:
         if not self.root.exists():
             return []
-        agents: list[DelegationAgent] = []
-        for manifest in sorted(self.root.glob("*/agent.json")):
+        manifests = sorted(self.root.glob("*/agent.json"))
+        key = self._manifest_key(manifests)
+        if key is not None and key == self._cache_key:
+            cached = self._cache_all if include_paused else self._cache_active
+            return list(cached)
+        active: list[DelegationAgent] = []
+        everything: list[DelegationAgent] = []
+        for manifest in manifests:
             try:
                 data = json.loads(manifest.read_text(encoding="utf-8"))
                 agent = DelegationAgent.from_dict(data)
             except (OSError, ValueError, TypeError, DelegationError) as exc:
                 log.warning("ignoring invalid specialist manifest %s: %s", manifest, exc)
                 continue
-            if include_paused or agent.status == "active":
-                agents.append(agent)
-        return agents
+            everything.append(agent)
+            if agent.status == "active":
+                active.append(agent)
+        if key is not None:
+            self._cache_key = key
+            self._cache_active = active
+            self._cache_all = everything
+        return list(everything if include_paused else active)
+
+    @staticmethod
+    def _manifest_key(
+        manifests: list[Path],
+    ) -> tuple[tuple[str, int, int], ...] | None:
+        """Return a cheap identity for the manifest set, or ``None`` on error.
+
+        Parsing is the expensive part, so the cache validates by path, mtime,
+        and size instead of re-reading every JSON file on each call.
+        """
+        key: list[tuple[str, int, int]] = []
+        for path in manifests:
+            try:
+                stat = path.stat()
+            except OSError:
+                return None
+            key.append((str(path), stat.st_mtime_ns, stat.st_size))
+        return tuple(key)
 
     def get(self, agent_id: str) -> DelegationAgent | None:
         if not SLUG_RE.fullmatch(str(agent_id or "")):
