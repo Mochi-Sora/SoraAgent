@@ -11,9 +11,10 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from datetime import time as clock_time
-from typing import Any, Callable
+from typing import Any
 
 from .config import MemoryConfig
 

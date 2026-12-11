@@ -7,8 +7,8 @@ drive it.  Every prompt returns a value or raises :class:`WizardCancelled`.
 from __future__ import annotations
 
 import sys
-from collections.abc import Sequence
-from typing import Any, Callable
+from collections.abc import Callable, Sequence
+from typing import Any
 
 from . import ui
 

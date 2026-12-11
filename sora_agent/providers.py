@@ -20,7 +20,7 @@ import re
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Protocol, Union
+from typing import TYPE_CHECKING, Any, Protocol
 from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
@@ -113,7 +113,7 @@ class TextProvider(Protocol):
 
 
 # The runtime accepts either native turn providers or legacy text providers.
-ModelProvider = Union[TurnProvider, TextProvider]
+ModelProvider = TurnProvider | TextProvider
 
 
 # ---------------------------------------------------------------------------

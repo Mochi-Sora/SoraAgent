@@ -7,8 +7,9 @@ import logging
 import re
 import threading
 import time
+from collections.abc import Callable
 from datetime import datetime
-from typing import Any, Callable, Literal
+from typing import Any, Literal
 
 from .backup import BackupManager
 from .client import MemoryBackend

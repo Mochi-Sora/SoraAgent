@@ -11,9 +11,10 @@ from __future__ import annotations
 import os
 import re
 import time
+from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from typing import Any, Callable
+from typing import Any
 
 from .backup import BackupManager
 from .config import MemoryConfig

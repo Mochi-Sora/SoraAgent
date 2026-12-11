@@ -22,10 +22,11 @@ import hashlib
 import json
 import logging
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from .eval import EvalReport, Trajectory
 from .providers import Message, provider_turn

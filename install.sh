@@ -8,7 +8,7 @@
 # Recommended or Advanced setup wizard. Both setup paths offer to install and
 # start the SoraDesk bridge. Use --no-setup for install-only, --with-bridge or
 # --no-bridge to pre-answer the bridge step. Run `sora update` to upgrade.
-# Requires Python 3.9 or newer.
+# Requires Python 3.10 or newer.
 set -euo pipefail
 
 REPO="${SORA_REPO:-Mochi-Sora/SoraAgent}"
@@ -306,24 +306,24 @@ find_python() {
         else
             die "SORA_PYTHON=$PYTHON_BIN was not found"
         fi
-        if ! "$candidate" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 9) else 1)' 2>/dev/null; then
-            die "SORA_PYTHON=$candidate is not Python 3.9 or newer"
+        if ! "$candidate" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; then
+            die "SORA_PYTHON=$candidate is not Python 3.10 or newer"
         fi
         PYTHON_BIN=$candidate
         return 0
     fi
 
-    for candidate in python3.14 python3.13 python3.12 python3.11 python3.10 python3.9 python3 python; do
+    for candidate in python3.14 python3.13 python3.12 python3.11 python3.10 python3 python; do
         if command -v "$candidate" >/dev/null 2>&1; then
             candidate="$(command -v "$candidate")"
-            if "$candidate" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 9) else 1)' 2>/dev/null; then
+            if "$candidate" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; then
                 PYTHON_BIN=$candidate
                 return 0
             fi
         fi
     done
 
-    die "Python 3.9 or newer is required, but it was not found. Install Python from https://www.python.org/downloads/ and re-run this installer."
+    die "Python 3.10 or newer is required, but it was not found. Install it (for example 'sudo dnf install python3.11' or 'sudo apt install python3.11') or set SORA_PYTHON, then re-run this installer."
 }
 
 fetch_stdout() {

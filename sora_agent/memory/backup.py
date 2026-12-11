@@ -8,9 +8,10 @@ import os
 import re
 import sqlite3
 import tempfile
+from collections.abc import Callable
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from ._zstd import available as zstd_available
 from ._zstd import compress_file, decompress_file

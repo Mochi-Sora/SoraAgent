@@ -8,10 +8,11 @@ model/tool loop itself is in ``runner.py`` and stays deliberately small.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from .approval import ApprovalGate
 from .calendar import register_calendar_tools, resolve_calendar

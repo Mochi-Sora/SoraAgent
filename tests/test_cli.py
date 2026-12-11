@@ -60,9 +60,9 @@ def test_typer_callbacks_avoid_pep604_unions():
     """Typer resolves command annotations with ``get_type_hints`` at runtime.
 
     ``from __future__ import annotations`` only defers the syntax check; on
-    Python 3.9 ``get_type_hints`` still evaluates the annotation and PEP 604
-    unions (``str | None``) raise ``TypeError``. The advertised floor is 3.9,
-    so command callbacks must use ``Optional[...]`` / ``Union[...]``.
+    Python 3.9 ``get_type_hints`` evaluates the annotation and PEP 604 unions
+    (``str | None``) raise ``TypeError``. Use ``Optional[...]`` / ``Union[...]``
+    in callbacks so the CLI also works on 3.9-era interpreters.
     """
 
     def iter_callbacks(application):

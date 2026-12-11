@@ -8,7 +8,7 @@
     Recommended or Advanced setup wizard. Both setup paths offer to install and
     start the SoraDesk bridge. Use -NoSetup for install-only, -WithBridge or
     -NoBridge to pre-answer the bridge step.
-    Run `sora update` to upgrade. Requires Python 3.9 or newer.
+    Run `sora update` to upgrade. Requires Python 3.10 or newer.
 
 .EXAMPLE
     irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/main/install.ps1 | iex
@@ -258,12 +258,12 @@ Examples:
         }
 
         foreach ($candidate in $commands) {
-            $check = @($candidate.Args) + @("-c", "import sys; raise SystemExit(0 if sys.version_info >= (3, 9) else 1)")
+            $check = @($candidate.Args) + @("-c", "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)")
             & $candidate.File @check 2>$null
             if ($LASTEXITCODE -eq 0) { return $candidate }
         }
 
-        throw "Python 3.9 or newer is required, but it was not found. Install Python from https://www.python.org/downloads/ and re-run this installer."
+        throw "Python 3.10 or newer is required, but it was not found. Install it from https://www.python.org/downloads/ (or 'winget install Python.Python.3.12') and re-run this installer."
     }
 
     function Resolve-Source {

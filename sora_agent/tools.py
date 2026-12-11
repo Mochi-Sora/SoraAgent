@@ -15,11 +15,11 @@ import inspect
 import json
 import logging
 import types
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 from typing import (
     Any,
-    Callable,
     Literal,
     Union,
     get_args,

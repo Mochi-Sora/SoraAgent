@@ -10,11 +10,10 @@ from __future__ import annotations
 import logging
 import threading
 import urllib.parse
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Callable, Union
 
-WebhookReply = tuple[int, Mapping[str, str], Union[bytes, str]]
+WebhookReply = tuple[int, Mapping[str, str], bytes | str]
 WebhookHandler = Callable[[str, str, Mapping[str, str], bytes], WebhookReply]
 
 

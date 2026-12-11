@@ -9,12 +9,12 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 _DAY_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})\.db$")
 _TOKEN_RE = re.compile(r"\w{2,}", re.UNICODE)

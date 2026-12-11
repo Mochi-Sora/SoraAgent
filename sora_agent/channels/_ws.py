@@ -254,7 +254,7 @@ class WebSocketClient:
         while remaining:
             try:
                 chunk = self._sock.recv(remaining)
-            except socket.timeout:
+            except TimeoutError:
                 raise
             except OSError as exc:
                 raise WebSocketClosed(1006, str(exc)) from exc

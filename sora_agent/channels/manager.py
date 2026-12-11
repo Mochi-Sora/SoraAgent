@@ -7,7 +7,7 @@ import inspect
 import logging
 import time
 from collections.abc import Awaitable, Callable, Sequence
-from typing import Any, Union
+from typing import Any
 
 from .approval import APPROVAL_CALLBACK_KIND, ApprovalBroker
 from .base import BaseChannel
@@ -20,8 +20,8 @@ from .types import (
     TurnReply,
 )
 
-Reply = Union[str, TurnReply]
-Handler = Callable[[InboundMessage], Union[Reply, Awaitable[Reply]]]
+Reply = str | TurnReply
+Handler = Callable[[InboundMessage], Reply | Awaitable[Reply]]
 
 _MAX_SEND_ATTEMPTS = 3
 _DEFAULT_TYPING_INTERVAL = 4.0

@@ -17,8 +17,9 @@ import contextlib
 import multiprocessing
 import pickle
 import time
+from collections.abc import Callable
 from multiprocessing.connection import wait
-from typing import Any, Callable
+from typing import Any
 
 
 class IsolationError(RuntimeError):

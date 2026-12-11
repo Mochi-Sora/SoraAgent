@@ -29,6 +29,7 @@ and a corrupt file is never overwritten by the recovery path.
 from __future__ import annotations
 
 import hashlib
+import itertools
 import os
 import re
 import tempfile
@@ -384,7 +385,7 @@ def _gibberish_issue(body: str, section: str) -> StateIssue | None:
 
     run = 1
     longest = 1
-    for previous, current in zip(compact, compact[1:]):
+    for previous, current in itertools.pairwise(compact):
         if previous == current:
             run += 1
             longest = max(longest, run)

@@ -151,8 +151,8 @@ def register_planning_tools(
             Literal["list", "add", "complete", "remove", "clear"],
             "Task-list action",
         ] = "list",
-        # Tool schemas are built with get_type_hints() at runtime; PEP 604
-        # unions are invalid there on Python 3.9, so keep Optional. noqa: UP045
+        # Tool schemas are built with get_type_hints() at runtime; keep Optional
+        # so older interpreters still resolve the annotations. noqa: UP045
         items: Annotated[Optional[list[str]], "Task text(s) to add"] = None,  # noqa: UP045
         ids: Annotated[Optional[list[int]], "Task ids to complete or remove"] = None,  # noqa: UP045
     ) -> str:

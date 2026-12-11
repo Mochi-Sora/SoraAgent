@@ -6,6 +6,17 @@ Versions before 0.2.0 were development builds: they were not tagged or published
 as GitHub releases, so the 0.1.x entries below are history rather than
 installable tags.
 
+## [0.4.8] - 2026-12-11
+
+### Changed
+
+- **Python 3.10 or newer is now required.** Python 3.9 is end-of-life, and the
+  async channel runtimes, the v2 protocol session, and the SoraDesk bridge
+  create `asyncio` primitives that only bind correctly on 3.10+. The
+  installers, `pyproject.toml`, and docs now enforce 3.10; the one-line
+  installer reports the requirement and picks the newest interpreter it finds.
+- The installers no longer consider `python3.9` a usable interpreter.
+
 ## [0.4.7] - 2026-12-11
 
 ### Fixed

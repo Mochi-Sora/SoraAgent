@@ -17,9 +17,9 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable
 
 from .. import __version__
 from ..channel_kinds import CHANNEL_CHOICES as _CHANNEL_CHOICES

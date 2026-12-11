@@ -172,10 +172,9 @@ def update(
         help="Release tag or branch to install (latest, main, v0.2.0).",
     ),
     # Typer calls typing.get_type_hints() on command callbacks, which evaluates
-    # these annotations at runtime. PEP 604 unions (``str | None``) only became
-    # valid then in Python 3.10, so keep ``Optional`` for the advertised 3.9
-    # floor. ``from __future__ import annotations`` defers the syntax check but
-    # does not make ``get_type_hints`` work on 3.9.
+    # these annotations at runtime. PEP 604 unions (``str | None``) broke that on
+    # Python 3.9; keep ``Optional`` (valid on 3.10+ too) so older interpreters
+    # still resolve the annotations.
     extras: Optional[str] = typer.Option(  # noqa: UP045
         None,
         "--extras",

@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sora-agent"
-version = "0.4.7"
+version = "0.4.8"
 description = "A model-agnostic agent harness with human-approval and quality gates."
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 authors = [{ name = "Tam Kuan Hou (譚君浩 / Marco Tam)" }]
 license = "AGPL-3.0-only"
 license-files = ["LICENSE"]

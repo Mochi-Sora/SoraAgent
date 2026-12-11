@@ -7,10 +7,11 @@ import json
 import os
 import re
 import time
+from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from datetime import time as clock_time
-from typing import Any, Callable
+from typing import Any
 
 from .backup import BackupManager
 from .client import MemoryBackend
