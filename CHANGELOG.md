@@ -6,6 +6,20 @@ Versions before 0.2.0 were development builds: they were not tagged or published
 as GitHub releases, so the 0.1.x entries below are history rather than
 installable tags.
 
+## [0.4.6] - 2026-12-11
+
+### Fixed
+
+- **`sora` starts on Python 3.9 again.** Typer resolves command
+  annotations with `typing.get_type_hints()` at runtime, where PEP 604
+  unions (`str | None`) raise `TypeError` before Python 3.10. The `update`
+  command and the `todo_list` tool schema now use `Optional[...]`, so fresh
+  3.9 installs no longer crash before setup. The tool-schema builder also
+  uses `get_type_hints()`, so the planning tools keep correct array types
+  on 3.9.
+- Added a regression test that rejects PEP 604 unions in Typer command
+  callbacks.
+
 ## [0.4.5] - 2026-12-11
 
 ### Added
