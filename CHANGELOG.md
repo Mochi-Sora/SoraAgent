@@ -6,6 +6,25 @@ Versions before 0.2.0 were development builds: they were not tagged or published
 as GitHub releases, so the 0.1.x entries below are history rather than
 installable tags.
 
+## [0.4.7] - 2026-12-11
+
+### Fixed
+
+- **Channel selection stores the canonical kind.** `prompts.select` expects
+  `(title, value)` tuples, but the wizard passed `(kind, label)`, so choosing
+  the SoraDesk entry saved `"Desktop app (SoraDesk)"` as `channel.kind`. The
+  gateway then tried to import `sora_agent.channels.desktop app (soradesk)`.
+  Setup now passes `(label, kind)`, which also fixes multi-word channels such
+  as WhatsApp, Microsoft Teams, Google Chat, and Feishu / Lark.
+- `ChannelSettings` normalizes a stored display label back to its canonical
+  kind on load, so configs written by earlier builds heal without re-running
+  setup.
+
+### Added
+
+- `sora_agent.channel_kinds` is the single source of truth for channel kinds
+  and labels, shared by setup, settings, and the gateway.
+
 ## [0.4.6] - 2026-12-11
 
 ### Fixed

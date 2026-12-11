@@ -19,6 +19,7 @@ from dataclasses import replace
 from typing import Any
 
 from ..approval import AutoApprovalGate
+from ..channel_kinds import normalize_channel_kind
 from ..delegation import SpecialistAgentRunner
 from ..persona import apply_persona, display_name
 from ..providers import ProviderConfigError
@@ -66,9 +67,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"sora-gateway: {exc}", file=sys.stderr)
         return 2
 
-    channel_kind = (
+    channel_kind = normalize_channel_kind(
         args.channel or settings.channel.kind or "telegram"
-    ).strip().lower()
+    )
     if channel_kind == "desktop":
         print(
             "sora-gateway: the desktop channel is served by the SoraDesk "

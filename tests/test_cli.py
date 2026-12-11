@@ -317,6 +317,36 @@ def test_recommended_channel_can_select_desktop(monkeypatch):
     assert settings.channel.allow_from == ()
 
 
+def test_channel_select_maps_display_label_to_kind(monkeypatch):
+    """Choosing the SoraDesk entry by label must store ``desktop``, not the
+
+    label. The gateway loads ``sora_agent.channels.<kind>``, so a label such as
+    "Desktop app (SoraDesk)" produced an import error before this was fixed.
+    """
+
+    from sora_agent.cli import setup as setup_module
+
+    captured: list[list[tuple[str, str]]] = []
+
+    def fake_select(message, choices, default=None, **kwargs):
+        captured.append(list(choices))
+        for title, value in choices:
+            if title == "Desktop app (SoraDesk)":
+                return value
+        raise AssertionError("SoraDesk choice missing")
+
+    monkeypatch.setattr(setup_module.prompts, "select", fake_select)
+
+    settings = recommended_settings()
+    setup_module._configure_channel(settings, {}, advanced=False)
+
+    assert settings.channel.kind == "desktop"
+    assert ("Desktop app (SoraDesk)", "desktop") in captured[0]
+    # Every value must be a canonical kind understood by the gateway.
+    valid_kinds = set(setup_module._CHANNEL_LABELS)
+    assert all(value in valid_kinds for _title, value in captured[0])
+
+
 def test_non_telegram_channel_prompts_credentials(monkeypatch):
     from sora_agent.cli import setup as setup_module
 

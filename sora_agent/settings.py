@@ -24,6 +24,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, TypeVar
 
+from .channel_kinds import normalize_channel_kind
+
 CONFIG_VERSION = 1
 DEFAULT_ROOT = Path.home() / ".sora_agent"
 DEFAULT_CONFIG_PATH = DEFAULT_ROOT / "config.json"
@@ -485,7 +487,10 @@ class ChannelSettings:
     max_message_chars: int = 4096
 
     def __post_init__(self) -> None:
-        self.kind = self.kind.strip().lower() or "telegram"
+        # Older builds stored the wizard's display label (for example
+        # "Desktop app (SoraDesk)") as the channel kind. Normalize it back to
+        # the module slug so existing configs heal on load.
+        self.kind = normalize_channel_kind(self.kind) or "telegram"
         self.typing = _as_bool(self.typing, True)
         self.options = dict(_mapping(self.options, "channel.options"))
         self.api_base = self.api_base.strip() or "https://api.telegram.org"

@@ -165,6 +165,17 @@ def test_channel_settings_round_trip_typing_and_options():
     assert round_tripped.channel == loaded.channel
 
 
+def test_channel_settings_normalize_display_labels():
+    # Older builds stored the wizard's display label as the kind, which made the
+    # gateway import a module literally named after the label. Normalize on load.
+    assert ChannelSettings.from_dict({"kind": "Desktop app (SoraDesk)"}).kind == "desktop"
+    assert ChannelSettings.from_dict({"kind": "WhatsApp Cloud API"}).kind == "whatsapp"
+    assert ChannelSettings.from_dict({"kind": "Feishu / Lark"}).kind == "feishu"
+    assert ChannelSettings.from_dict({"kind": "Telegram"}).kind == "telegram"
+    # Unknown values still pass through as a stable lowercase slug.
+    assert ChannelSettings.from_dict({"kind": " Custom "}).kind == "custom"
+
+
 def test_channel_settings_reject_invalid_values():
     with pytest.raises(SettingsError):
         ChannelSettings.from_dict({"typing": "maybe"})

@@ -22,6 +22,8 @@ from pathlib import Path
 from typing import Callable
 
 from .. import __version__
+from ..channel_kinds import CHANNEL_CHOICES as _CHANNEL_CHOICES
+from ..channel_kinds import CHANNEL_LABELS as _CHANNEL_LABELS
 from ..model_catalog import (
     FALLBACK_CONTEXT_WINDOW,
     format_tokens,
@@ -64,20 +66,6 @@ _APPROVAL_LABELS = {
     "off": "Off — consequential tools execute without asking",
     "ask": "Ask — prompt before consequential tools",
 }
-_CHANNEL_CHOICES = (
-    ("desktop", "Desktop app (SoraDesk)"),
-    ("telegram", "Telegram"),
-    ("discord", "Discord"),
-    ("slack", "Slack"),
-    ("whatsapp", "WhatsApp Cloud API"),
-    ("teams", "Microsoft Teams"),
-    ("signal", "Signal"),
-    ("googlechat", "Google Chat"),
-    ("matrix", "Matrix"),
-    ("feishu", "Feishu / Lark"),
-    ("imessage", "iMessage"),
-)
-_CHANNEL_LABELS = dict(_CHANNEL_CHOICES)
 # (environment/secrets key, prompt label, secret?)
 _CHANNEL_CREDENTIALS: dict[str, tuple[tuple[str, str, bool], ...]] = {
     "discord": (("SORA_DISCORD_TOKEN", "Discord bot token", True),),
@@ -594,7 +582,10 @@ def _configure_channel(
     )
     kind = prompts.select(
         "Where should Sora run?",
-        list(_CHANNEL_CHOICES),
+        # prompts.select expects (title, value); _CHANNEL_CHOICES is
+        # (kind, label), so swap them or the display label is stored as the
+        # channel kind and the gateway tries to import a module named after it.
+        [(label, key) for key, label in _CHANNEL_CHOICES],
         default=current,
         instruction="Telegram is the default, but any channel works.",
     )
