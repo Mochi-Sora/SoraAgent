@@ -14,7 +14,7 @@ installable tags.
   the async channel runtimes, the v2 protocol session, and the SoraDesk bridge
   rely on 3.11 behavior. The installers, `pyproject.toml`, `pyrightconfig.json`,
   and docs now enforce 3.11, and `python3.10` is no longer considered a usable
-  interpreter. The SoraDesk bridge moves to `>=3.11` in SoraDesk 0.3.1.
+  interpreter. The SoraDesk bridge now requires `>=3.11` as well.
 - **Delegation runs in parallel by default.** `delegate_task` executes up to four
   goals concurrently, preserves result order, isolates per-goal errors, and
   falls back to sequential execution when approval is `ask`. Configure with
