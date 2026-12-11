@@ -182,8 +182,12 @@ class ChannelManager:
                 continue
             if not self._allow_turn(inbound.session_key):
                 now = time.monotonic()
-                if now - self._rate_warned.get(inbound.session_key, 0.0) >= (
-                    _RATE_WINDOW_SECONDS
+                last_warned = self._rate_warned.get(inbound.session_key)
+                # None, not 0.0: time.monotonic() can be below the window on a
+                # freshly booted host, which would suppress the first warning.
+                if (
+                    last_warned is None
+                    or now - last_warned >= _RATE_WINDOW_SECONDS
                 ):
                     self._rate_warned[inbound.session_key] = now
                     await self._publish_reply(

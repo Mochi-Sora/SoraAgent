@@ -325,6 +325,40 @@ def test_manager_warns_once_when_a_session_sends_too_fast():
     assert sum("too quickly" in item.content for item in channel.sent) == 1
 
 
+def test_manager_sends_the_first_rate_warning_on_a_young_clock(monkeypatch):
+    import sora_agent.channels.manager as manager_module
+
+    class FakeTime:
+        @staticmethod
+        def monotonic() -> float:
+            return 10.0
+
+    monkeypatch.setattr(manager_module, "time", FakeTime)
+
+    async def scenario():
+        bus = MessageBus()
+        channel = FakeChannel(SimpleNamespace(allow_from=("*",)), bus)
+        manager = ChannelManager(
+            [channel], bus, lambda inbound: "ok", max_turns_per_minute=1
+        )
+        task = asyncio.create_task(manager.serve())
+        try:
+            await _wait_for(lambda: channel.is_running)
+            await bus.publish_inbound(_inbound("one"))
+            await _wait_for(lambda: len(channel.sent) >= 1)
+            await bus.publish_inbound(_inbound("two"))
+            await _wait_for(
+                lambda: any("too quickly" in item.content for item in channel.sent)
+            )
+        finally:
+            manager.request_stop()
+            await asyncio.wait_for(task, 2)
+        return channel
+
+    channel = asyncio.run(scenario())
+    assert sum("too quickly" in item.content for item in channel.sent) == 1
+
+
 def test_manager_drops_messages_when_the_turn_queue_is_full():
     async def scenario():
         bus = MessageBus()
