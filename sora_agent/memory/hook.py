@@ -83,6 +83,9 @@ class MemoryHook:
             user_id=self.config.user_id,
             retrieval_mode=self.config.recall_retrieval_mode,
             daily_days=self.config.recall_daily_days,
+            fusion=self.config.recall_fusion,
+            cache_ttl=self.config.recall_cache_ttl,
+            rerank=self.config.recall_rerank,
             redactor=self._redact_memory,
         )
         schedule = self.config.dream_auto if auto_dream is None else auto_dream
@@ -280,7 +283,11 @@ class MemoryHook:
                 "backup_dir": str(self.config.backup_dir),
                 "recall_mode": self.config.recall_retrieval_mode,
                 "recall_daily_days": self.config.recall_daily_days,
+                "recall_fusion": self.config.recall_fusion,
+                "recall_cache_ttl": self.config.recall_cache_ttl,
+                "recall_rerank": self.config.recall_rerank,
                 "recall_max_chars": self.recall_service.max_chars,
+                "recall_last": dict(self.recall_service.last_stats),
                 "auto_dream": self.config.dream_auto,
                 "dream_hour_utc": self.config.dream_hour_utc,
                 "scheduler_running": bool(

@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 import sqlite3
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -75,7 +76,9 @@ _STOPWORDS = frozenset(
         "your",
     }
 )
-_FTS_VERSION = 1
+_SCHEMA_VERSION = 3
+_PARALLEL_DAYS = 4
+_MMAP_BYTES = 134217728
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS messages (
@@ -115,6 +118,29 @@ CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE ON messages BEGIN
     INSERT INTO messages_fts(messages_fts, rowid, content)
         VALUES ('delete', old.id, old.content);
     INSERT INTO messages_fts(rowid, content) VALUES (new.id, new.content);
+END;
+"""
+
+# Substring/CJK search. The trigram tokenizer needs SQLite 3.34+, so the table
+# is created opportunistically and the LIKE scan remains the fallback.
+_TRIGRAM_SCHEMA = """
+CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts_tri USING fts5(
+    content,
+    content='messages',
+    content_rowid='id',
+    tokenize='trigram'
+);
+CREATE TRIGGER IF NOT EXISTS messages_ai_tri AFTER INSERT ON messages BEGIN
+    INSERT INTO messages_fts_tri(rowid, content) VALUES (new.id, new.content);
+END;
+CREATE TRIGGER IF NOT EXISTS messages_ad_tri AFTER DELETE ON messages BEGIN
+    INSERT INTO messages_fts_tri(messages_fts_tri, rowid, content)
+        VALUES ('delete', old.id, old.content);
+END;
+CREATE TRIGGER IF NOT EXISTS messages_au_tri AFTER UPDATE ON messages BEGIN
+    INSERT INTO messages_fts_tri(messages_fts_tri, rowid, content)
+        VALUES ('delete', old.id, old.content);
+    INSERT INTO messages_fts_tri(rowid, content) VALUES (new.id, new.content);
 END;
 """
 
@@ -220,12 +246,23 @@ class DailyStore:
         wanted: list[date] = []
         for offset in range(max(1, min(int(days), 366))):
             wanted.append(today - timedelta(days=offset))
+        existing = [
+            day for day in wanted if self.path_for(day).exists()
+        ]
         hits: list[DailyHit] = []
-        for day in wanted:
-            path = self.path_for(day)
-            if not path.exists():
-                continue
-            hits.extend(self._search_day(day, tokens, limit, scope))
+        if len(existing) >= _PARALLEL_DAYS:
+            # Daily files are independent databases, so a bounded pool is safe
+            # and keeps a 7-day window off the critical path.
+            with ThreadPoolExecutor(max_workers=min(4, len(existing))) as pool:
+                results = pool.map(
+                    lambda day: self._search_day(day, tokens, limit, scope),
+                    existing,
+                )
+                for day_hits in results:
+                    hits.extend(day_hits)
+        else:
+            for day in existing:
+                hits.extend(self._search_day(day, tokens, limit, scope))
         hits.sort(key=lambda hit: hit.score, reverse=True)
         return hits[:limit]
 
@@ -238,47 +275,71 @@ class DailyStore:
     ) -> list[DailyHit]:
         path = self.path_for(day)
         with self._open(path) as conn:
-            if self._has_fts(conn) and all(token.isascii() for token in tokens):
-                quoted = ['"' + token.replace('"', '""') + '"' for token in tokens[:16]]
-                expressions = [
-                    " AND ".join(quoted),
-                    " OR ".join(quoted),
-                ]
-                for expr in expressions:
-                    try:
-                        scoped = ""
-                        params: list[Any] = [expr]
-                        if session_ids:
-                            marks = ",".join("?" for _ in session_ids)
-                            scoped = f" AND m.session_id IN ({marks})"
-                            params.extend(session_ids)
-                        params.append(limit)
-                        rows = conn.execute(
-                            f"""
-                            SELECT m.id, m.ts, m.role, m.content, bm25(messages_fts) AS rank
-                            FROM messages_fts
-                            JOIN messages m ON m.id = messages_fts.rowid
-                            WHERE messages_fts MATCH ?{scoped}
-                            ORDER BY rank
-                            LIMIT ?
-                            """,
-                            params,
-                        ).fetchall()
-                    except sqlite3.OperationalError:
-                        continue
-                    if rows:
-                        return [
-                            DailyHit(
-                                day=day,
-                                message_id=int(row[0]),
-                                ts=str(row[1]),
-                                role=str(row[2]),
-                                content=str(row[3]),
-                                score=-float(row[4]) + day.toordinal() * 1e-6,
-                            )
-                            for row in rows
-                        ]
+            if self.use_fts and self._has_fts(conn):
+                if all(token.isascii() for token in tokens):
+                    hits = self._search_fts(conn, day, tokens, limit, session_ids)
+                elif (
+                    all(len(token) >= 3 for token in tokens)
+                    and self._has_table(conn, "messages_fts_tri")
+                ):
+                    hits = self._search_fts(
+                        conn, day, tokens, limit, session_ids, table="messages_fts_tri"
+                    )
+                else:
+                    hits = []
+                if hits:
+                    return hits
             return self._search_like(conn, day, tokens, limit, session_ids)
+
+    def _search_fts(
+        self,
+        conn: sqlite3.Connection,
+        day: date,
+        tokens: Sequence[str],
+        limit: int,
+        session_ids: Sequence[str] = (),
+        table: str = "messages_fts",
+    ) -> list[DailyHit]:
+        quoted = ['"' + token.replace('"', '""') + '"' for token in tokens[:16]]
+        expressions = [
+            " AND ".join(quoted),
+            " OR ".join(quoted),
+        ]
+        for expr in expressions:
+            try:
+                scoped = ""
+                params: list[Any] = [expr]
+                if session_ids:
+                    marks = ",".join("?" for _ in session_ids)
+                    scoped = f" AND m.session_id IN ({marks})"
+                    params.extend(session_ids)
+                params.append(limit)
+                rows = conn.execute(
+                    f"""
+                    SELECT m.id, m.ts, m.role, m.content, bm25({table}) AS rank
+                    FROM {table}
+                    JOIN messages m ON m.id = {table}.rowid
+                    WHERE {table} MATCH ?{scoped}
+                    ORDER BY rank
+                    LIMIT ?
+                    """,
+                    params,
+                ).fetchall()
+            except sqlite3.OperationalError:
+                continue
+            if rows:
+                return [
+                    DailyHit(
+                        day=day,
+                        message_id=int(row[0]),
+                        ts=str(row[1]),
+                        role=str(row[2]),
+                        content=str(row[3]),
+                        score=-float(row[4]) + day.toordinal() * 1e-6,
+                    )
+                    for row in rows
+                ]
+        return []
 
     def _search_like(
         self,
@@ -509,34 +570,53 @@ class DailyStore:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA busy_timeout=10000")
-        conn.executescript(_SCHEMA)
-        columns = {
-            str(row[1])
-            for row in conn.execute("PRAGMA table_info(messages)").fetchall()
-        }
-        if "user_id" not in columns:
-            conn.execute(
-                "ALTER TABLE messages ADD COLUMN user_id TEXT NOT NULL DEFAULT 'sora'"
-            )
-        if self.use_fts:
-            try:
-                version = int(conn.execute("PRAGMA user_version").fetchone()[0])
-                conn.executescript(_FTS_SCHEMA)
-                if version < _FTS_VERSION:
-                    # Backfill rows written before FTS (or its triggers)
-                    # existed, then remember that the index is current.
+        conn.execute("PRAGMA synchronous=NORMAL")
+        conn.execute("PRAGMA temp_store=MEMORY")
+        conn.execute(f"PRAGMA mmap_size={_MMAP_BYTES}")
+        version = int(conn.execute("PRAGMA user_version").fetchone()[0])
+        if version >= _SCHEMA_VERSION and self.use_fts and not self._has_fts(conn):
+            # Fast path: the schema and FTS triggers already exist. Only repair
+            # a missing FTS table, which can happen after an interrupted build.
+            version = 0
+        if version < _SCHEMA_VERSION:
+            conn.executescript(_SCHEMA)
+            columns = {
+                str(row[1])
+                for row in conn.execute("PRAGMA table_info(messages)").fetchall()
+            }
+            if "user_id" not in columns:
+                conn.execute(
+                    "ALTER TABLE messages ADD COLUMN user_id TEXT NOT NULL DEFAULT 'sora'"
+                )
+            if self.use_fts:
+                try:
+                    conn.executescript(_FTS_SCHEMA)
                     conn.execute(
                         "INSERT INTO messages_fts(messages_fts) VALUES('rebuild')"
                     )
-                    conn.execute(f"PRAGMA user_version = {_FTS_VERSION}")
-            except sqlite3.OperationalError:
-                self.use_fts = False
+                except sqlite3.OperationalError:
+                    self.use_fts = False
+            if self.use_fts:
+                try:
+                    conn.executescript(_TRIGRAM_SCHEMA)
+                    conn.execute(
+                        "INSERT INTO messages_fts_tri(messages_fts_tri) "
+                        "VALUES('rebuild')"
+                    )
+                except sqlite3.OperationalError:
+                    # Older SQLite without the trigram tokenizer; LIKE covers it.
+                    pass
+            conn.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
         return conn
 
     @staticmethod
     def _has_fts(conn: sqlite3.Connection) -> bool:
+        return DailyStore._has_table(conn, "messages_fts")
+
+    @staticmethod
+    def _has_table(conn: sqlite3.Connection, name: str) -> bool:
         row = conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='messages_fts'"
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)
         ).fetchone()
         return row is not None
 

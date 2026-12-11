@@ -48,6 +48,9 @@ class MemoryConfig:
     recall_max_chars: int = 6000
     recall_retrieval_mode: str = "auto"
     recall_daily_days: int = 7
+    recall_fusion: str = "rrf"
+    recall_cache_ttl: float = 300.0
+    recall_rerank: bool = True
 
     sidecar_version: str = "2.139.1"
     sidecar_sha256: str = ""
@@ -71,6 +74,7 @@ class MemoryConfig:
     dream_max_inferences: int = 20
     dream_max_updates: int = 300
     dream_edge_jaccard: float = 0.45
+    dream_merge_jaccard: float = 0.92
     dream_decay: float = 0.98
     dream_min_importance: float = 0.05
     dream_budget_seconds: float = 120.0
@@ -115,10 +119,23 @@ class MemoryConfig:
             "recall_daily_days",
             max(1, min(int(self.recall_daily_days), 366)),
         )
+        fusion = str(self.recall_fusion or "rrf").strip().lower()
+        if fusion not in {"rrf", "normalized"}:
+            fusion = "rrf"
+        object.__setattr__(self, "recall_fusion", fusion)
+        object.__setattr__(
+            self, "recall_cache_ttl", max(0.0, min(float(self.recall_cache_ttl), 3600.0))
+        )
+        object.__setattr__(self, "recall_rerank", bool(self.recall_rerank))
         if self.dream_decay <= 0 or self.dream_decay > 1:
             object.__setattr__(self, "dream_decay", 0.98)
         if not 0 <= self.dream_edge_jaccard <= 1:
             object.__setattr__(self, "dream_edge_jaccard", 0.45)
+        object.__setattr__(
+            self,
+            "dream_merge_jaccard",
+            max(0.5, min(float(self.dream_merge_jaccard), 1.0)),
+        )
         if self.dream_budget_seconds <= 0:
             object.__setattr__(self, "dream_budget_seconds", 120.0)
         object.__setattr__(self, "ttl_days", max(0, min(int(self.ttl_days), 3650)))
@@ -278,6 +295,18 @@ class MemoryConfig:
                 "SORA_MEMORY_RECALL_DAYS",
                 _pick_int(raw, "recall_daily_days", 7),
             ),
+            recall_fusion=os.getenv(
+                "SORA_MEMORY_RECALL_FUSION",
+                _pick_str(raw, "recall_fusion", "rrf"),
+            ),
+            recall_cache_ttl=_env_float(
+                "SORA_MEMORY_RECALL_CACHE_TTL",
+                _pick_float(raw, "recall_cache_ttl", 300.0),
+            ),
+            recall_rerank=_env_bool(
+                "SORA_MEMORY_RECALL_RERANK",
+                _pick_bool(raw, "recall_rerank", True),
+            ),
             sidecar_version=os.getenv(
                 "SORA_MEMORY_SIDECAR_VERSION",
                 _pick_str(raw, "sidecar_version", "2.139.1"),
@@ -314,6 +343,7 @@ class MemoryConfig:
             dream_max_inferences=_env_int("SORA_MEMORY_DREAM_MAX_INFERENCES", 20),
             dream_max_updates=_env_int("SORA_MEMORY_DREAM_MAX_UPDATES", 300),
             dream_edge_jaccard=_env_float("SORA_MEMORY_DREAM_EDGE", 0.45),
+            dream_merge_jaccard=_env_float("SORA_MEMORY_DREAM_MERGE", 0.92),
             dream_decay=_env_float("SORA_MEMORY_DREAM_DECAY", 0.98),
             dream_min_importance=_env_float("SORA_MEMORY_DREAM_MIN_IMPORTANCE", 0.05),
             dream_budget_seconds=_env_float("SORA_MEMORY_DREAM_BUDGET", 120.0),

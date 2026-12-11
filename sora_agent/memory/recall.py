@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import logging
+import re
+import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -16,6 +19,11 @@ log = logging.getLogger(__name__)
 
 _REDACTION_MARKERS = ("[profile]", "[profile details withheld]")
 _REDACTION_NOTE = "Some results were redacted by the memory firewall."
+_RRF_K = 60
+_SOURCE_WEIGHTS = {"daily": 1.0, "longterm": 1.0, "graph": 0.5}
+_WORD_RE = re.compile(r"\w{2,}", re.UNICODE)
+_NEAR_DUPLICATE = 0.85
+_HINT_CACHE_MAX = 128
 
 
 @dataclass(frozen=True)
@@ -41,6 +49,9 @@ class MemoryRecallService:
         user_id: str = "sora",
         retrieval_mode: str = "auto",
         daily_days: int = 7,
+        fusion: str = "rrf",
+        cache_ttl: float = 300.0,
+        rerank: bool = True,
         redactor: Callable[[str], str] | None = None,
         session_id: str | None = None,
     ) -> None:
@@ -54,8 +65,17 @@ class MemoryRecallService:
             mode = "auto"
         self.retrieval_mode = mode
         self.daily_days = max(1, min(int(daily_days), 366))
+        fusion_mode = str(fusion or "rrf").strip().lower()
+        if fusion_mode not in {"rrf", "normalized"}:
+            fusion_mode = "rrf"
+        self.fusion = fusion_mode
+        self.cache_ttl = max(0.0, min(float(cache_ttl), 3600.0))
+        self.rerank = bool(rerank)
         self.redactor = redactor
         self.session_id = session_id
+        self._hints_lock = threading.Lock()
+        self._hints: dict[tuple[str, str], tuple[float, tuple[str, ...]]] = {}
+        self.last_stats: dict[str, Any] = {}
 
     def _redact(self, content: str) -> str | None:
         if self.redactor is None:
@@ -109,6 +129,8 @@ class MemoryRecallService:
         query = " ".join(str(query or "").split())[:2000]
         if not query:
             return [], "No relevant memory found."
+        started = time.perf_counter()
+        stats: dict[str, int] = {"duplicates": 0}
         limit = max(1, min(int(k or self.top_k), 50))
         scope = (scope or "auto").strip().lower()
         if scope not in {"auto", "daily", "longterm"}:
@@ -119,15 +141,35 @@ class MemoryRecallService:
         note = ""
         active_session = session_id or self.session_id
         active_user = user_id or self.user_id
+        backend: MemoryBackend | None = None
+        entity_names: list[str] = []
+        if scope in {"auto", "longterm"}:
+            backend = self._backend()
+            if backend is not None and self.retrieval_mode != "lexical":
+                entity_names = self._entity_names(backend, query, active_user)
         if scope in {"auto", "daily"}:
             try:
                 daily_hits = []
-                for hit in self.daily.search(
-                    query,
-                    k=limit,
-                    days=self.daily_days,
-                    session_ids=[active_session] if active_session else None,
-                ):
+                hits = list(
+                    self.daily.search(
+                        query,
+                        k=limit,
+                        days=self.daily_days,
+                        session_ids=[active_session] if active_session else None,
+                    )
+                )
+                if not hits and entity_names:
+                    # Reuse the graph's entity tokens to broaden the lexical scan
+                    # when the raw query misses.
+                    hits = list(
+                        self.daily.search(
+                            query + " " + " ".join(entity_names),
+                            k=limit,
+                            days=self.daily_days,
+                            session_ids=[active_session] if active_session else None,
+                        )
+                    )
+                for hit in hits:
                     content, redacted = self._usable(hit.content)
                     if not content:
                         continue
@@ -148,25 +190,53 @@ class MemoryRecallService:
                 log.warning("daily memory search failed: %s", exc)
                 note = "Daily memory search was unavailable."
         if scope in {"auto", "longterm"}:
-            backend = self._backend()
             if backend is None:
                 if not note:
                     note = "Long-term memory was unavailable; daily results only."
             else:
                 try:
                     active_hits, graph_hits = self._active_hits(
-                        backend, query, limit, active_user
+                        backend, query, limit, active_user, entity_names
                     )
                 except Exception as exc:  # noqa: BLE001
                     log.warning("long-term memory recall failed: %s", exc)
                     if not note:
                         note = "Long-term memory was unavailable; daily results only."
         reserve = min(2, max(0, limit // 4)) if graph_hits else 0
-        combined = _merge(daily_hits, active_hits, max(1, limit - reserve))
+        combined = _merge(
+            daily_hits,
+            active_hits,
+            max(1, limit - reserve),
+            fusion=self.fusion,
+            query=query if self.rerank else "",
+            rerank=self.rerank,
+            stats=stats,
+        )
         if graph_hits:
             combined.extend(graph_hits[:reserve])
         if any(item.redacted for item in combined):
             note = (note + " " + _REDACTION_NOTE).strip()
+        elapsed = (time.perf_counter() - started) * 1000.0
+        self.last_stats = {
+            "latency_ms": round(elapsed, 2),
+            "daily": len(daily_hits),
+            "longterm": len(active_hits),
+            "graph": len(graph_hits),
+            "returned": len(combined),
+            "duplicates": stats["duplicates"],
+            "redacted": sum(1 for item in combined if item.redacted),
+            "hints": len(entity_names),
+            "fusion": self.fusion,
+        }
+        log.debug(
+            "recall %.1f ms daily=%d longterm=%d graph=%d returned=%d dupes=%d",
+            elapsed,
+            len(daily_hits),
+            len(active_hits),
+            len(graph_hits),
+            len(combined),
+            stats["duplicates"],
+        )
         return combined, note
 
     def _backend(self) -> MemoryBackend | None:
@@ -177,16 +247,37 @@ class MemoryRecallService:
         except Exception:  # noqa: BLE001
             return None
 
+    def _entity_names(
+        self, backend: MemoryBackend, query: str, user_id: str
+    ) -> list[str]:
+        key = (query, user_id)
+        now = time.monotonic()
+        if self.cache_ttl > 0:
+            with self._hints_lock:
+                cached = self._hints.get(key)
+                if cached is not None and now - cached[0] < self.cache_ttl:
+                    return list(cached[1])
+        try:
+            names, _ = graph_hints(backend, query, limit=8)
+        except Exception as exc:  # noqa: BLE001 - hints are an optimization
+            log.warning("graph hint extraction failed: %s", exc)
+            names = []
+        if self.cache_ttl > 0:
+            with self._hints_lock:
+                if len(self._hints) >= _HINT_CACHE_MAX:
+                    self._hints.clear()
+                self._hints[key] = (time.monotonic(), tuple(names))
+        return names
+
     def _active_hits(
         self,
         backend: MemoryBackend,
         query: str,
         limit: int,
         user_id: str,
+        entity_names: list[str] | None = None,
     ) -> tuple[list[RecallItem], list[RecallItem]]:
-        entity_names: list[str] = []
-        if self.retrieval_mode != "lexical":
-            entity_names, _ = graph_hints(backend, query, limit=8)
+        hints = list(entity_names or ())
         options: dict[str, Any] = {
             "max_memory_chars": 1200,
             "retrieval_mode": self.retrieval_mode,
@@ -195,12 +286,12 @@ class MemoryRecallService:
             "user_id": user_id,
             "scope": "user",
         }
-        if entity_names:
+        if hints:
             # CortexDB's /v1/recall forwards entity hints to memory search
             # through the retrieval plan; the top-level field covers the
             # knowledge half and older sidecar versions.
-            options["entity_names"] = entity_names
-            options["plan"] = {"entity_names": entity_names}
+            options["entity_names"] = hints
+            options["plan"] = {"entity_names": hints}
         result = backend.recall(query, top_k=limit, **options)
         hits = result.get("memories") if isinstance(result, dict) else None
         out: list[RecallItem] = []
@@ -328,18 +419,67 @@ def _redaction_tag(item: RecallItem) -> str:
 
 
 def _merge(
-    daily: list[RecallItem], longterm: list[RecallItem], limit: int
+    daily: list[RecallItem],
+    longterm: list[RecallItem],
+    limit: int,
+    *,
+    fusion: str = "rrf",
+    query: str = "",
+    rerank: bool = True,
+    stats: dict[str, int] | None = None,
 ) -> list[RecallItem]:
-    """Rank daily and long-term hits together instead of fixed quotas."""
+    """Rank daily and long-term hits together instead of fixed quotas.
+
+    ``rrf`` (default) fuses per-source ranks, so a source cannot dominate just
+    because its scores normalize to its own maximum. ``normalized`` keeps the
+    pre-0.5 behavior.
+    """
     limit = max(1, int(limit))
     items = list(daily) + list(longterm)
     if not items:
         return []
+    now = datetime.now(UTC)
+    terms = _terms(query) if (rerank and query) else set()
+    if fusion == "normalized":
+        return _merge_normalized(
+            items, limit, now, terms=terms, rerank=rerank, stats=stats
+        )
+    groups: dict[str, list[RecallItem]] = {}
+    for item in items:
+        groups.setdefault(item.source, []).append(item)
+    base: dict[int, float] = {}
+    for source, group in groups.items():
+        group.sort(key=lambda it: (-max(0.0, it.score), it.identifier))
+        weight = _SOURCE_WEIGHTS.get(source, 1.0)
+        for rank, item in enumerate(group, 1):
+            base[id(item)] = weight / (_RRF_K + rank)
+    ranked: list[tuple[float, RecallItem]] = []
+    for item in items:
+        recency = _recency(item.timestamp, now)
+        importance = max(0.0, min(1.0, item.importance))
+        score = base.get(id(item), 0.0) + 0.01 * recency + 0.005 * importance
+        if terms:
+            score += 0.02 * _overlap(terms, item.content)
+        ranked.append((score, replace(item, score=round(score, 6))))
+    ranked.sort(key=lambda pair: (-pair[0], pair[1].identifier))
+    return _dedupe_items(
+        ranked, limit, near=(_NEAR_DUPLICATE if rerank else 0.0), stats=stats
+    )
+
+
+def _merge_normalized(
+    items: list[RecallItem],
+    limit: int,
+    now: datetime,
+    *,
+    terms: set[str] | None = None,
+    rerank: bool = True,
+    stats: dict[str, int] | None = None,
+) -> list[RecallItem]:
     maxima: dict[str, float] = {}
     for item in items:
         maxima[item.source] = max(maxima.get(item.source, 0.0), max(0.0, item.score))
     ranked: list[tuple[float, RecallItem]] = []
-    now = datetime.now(UTC)
     for item in items:
         maximum = maxima.get(item.source, 0.0)
         relevance = (max(0.0, item.score) / maximum) if maximum > 0 else 0.0
@@ -349,19 +489,60 @@ def _merge(
             + 0.25 * recency
             + 0.10 * max(0.0, min(1.0, item.importance))
         )
+        if terms:
+            score += 0.02 * _overlap(terms, item.content)
         ranked.append((score, replace(item, score=round(score, 6))))
     ranked.sort(key=lambda pair: pair[0], reverse=True)
+    return _dedupe_items(
+        ranked, limit, near=(_NEAR_DUPLICATE if rerank else 0.0), stats=stats
+    )
+
+
+def _dedupe_items(
+    ranked: list[tuple[float, RecallItem]],
+    limit: int,
+    *,
+    near: float = 0.0,
+    stats: dict[str, int] | None = None,
+) -> list[RecallItem]:
     out: list[RecallItem] = []
-    seen_content = set()
+    seen_content: set[str] = set()
+    accepted: list[set[str]] = []
     for _score, item in ranked:
         content_key = _compact(item.content).casefold()
         if content_key in seen_content:
+            if stats is not None:
+                stats["duplicates"] += 1
+            continue
+        tokens = _terms(item.content)
+        if near > 0 and len(tokens) >= 4 and any(
+            _jaccard(tokens, other) >= near for other in accepted
+        ):
+            if stats is not None:
+                stats["duplicates"] += 1
             continue
         seen_content.add(content_key)
+        accepted.append(tokens)
         out.append(item)
         if len(out) >= limit:
             break
     return out
+
+
+def _terms(text: str) -> set[str]:
+    return set(_WORD_RE.findall(str(text or "").lower()))
+
+
+def _overlap(terms: set[str], content: str) -> float:
+    if not terms:
+        return 0.0
+    return len(terms & _terms(content)) / float(len(terms))
+
+
+def _jaccard(left: set[str], right: set[str]) -> float:
+    if not left or not right:
+        return 0.0
+    return len(left & right) / float(len(left | right))
 
 
 def _parse_timestamp(value: Any) -> datetime | None:

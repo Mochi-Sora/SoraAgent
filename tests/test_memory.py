@@ -309,6 +309,7 @@ class _ClientHandler(BaseHTTPRequestHandler):
             self._json(401, {"error": "unauthorized"})
             return
         if self.path == "/v1/health":
+            self._test_server.health_calls += 1
             self._json(200, {"ok": True})
         else:
             self._json(404, {"error": "not found"})
@@ -355,6 +356,7 @@ def _serve(
 ) -> tuple[_ClientServer, threading.Thread]:
     server = _ClientServer(("127.0.0.1", 0), handler)
     server.requests = []
+    server.health_calls = 0
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     return server, thread
@@ -1708,3 +1710,187 @@ def test_memory_availability_reports_missing_embedder(tmp_path: Path) -> None:
     hook = MemoryHook(config_for(tmp_path), client=NoEmbedder())
     status = hook.availability(probe=True)
     assert status["embedder"] is False
+
+
+def test_recall_config_fusion_cache_and_rerank(tmp_path: Path, monkeypatch) -> None:
+    config = MemoryConfig(root=tmp_path)
+    assert config.recall_fusion == "rrf"
+    assert config.recall_cache_ttl == 300.0
+    assert config.recall_rerank is True
+    assert MemoryConfig(root=tmp_path, recall_fusion="bogus").recall_fusion == "rrf"
+    assert MemoryConfig(root=tmp_path, recall_cache_ttl=99_999).recall_cache_ttl == 3600.0
+
+    monkeypatch.setenv("SORA_MEMORY_RECALL_FUSION", "normalized")
+    monkeypatch.setenv("SORA_MEMORY_RECALL_CACHE_TTL", "12.5")
+    monkeypatch.setenv("SORA_MEMORY_RECALL_RERANK", "0")
+    loaded = MemoryConfig.from_env()
+    assert loaded.recall_fusion == "normalized"
+    assert loaded.recall_cache_ttl == 12.5
+    assert loaded.recall_rerank is False
+
+
+def test_recall_service_accepts_fusion_modes(tmp_path: Path) -> None:
+    daily = DailyStore(tmp_path)
+    assert MemoryRecallService(daily).fusion == "rrf"
+    assert MemoryRecallService(daily, fusion="normalized").fusion == "normalized"
+    assert MemoryRecallService(daily, fusion="nope").fusion == "rrf"
+
+
+def test_recall_reports_latency_and_source_stats(tmp_path: Path) -> None:
+    moment = datetime(2026, 10, 26, 12, tzinfo=UTC)
+    daily = DailyStore(tmp_path, clock=lambda: moment)
+    daily.append("user", "Apollo is deployed on Kubernetes.")
+
+    class Backend(FakeBackend):
+        def recall(self, query: str, top_k: int = 8, **options: Any) -> dict[str, Any]:
+            return {
+                "memories": [
+                    {"memory": {"id": "m1", "content": "Apollo ships weekly."},
+                     "score": 0.8}
+                ]
+            }
+
+    service = MemoryRecallService(daily, lambda: Backend())
+    service.collect("Apollo deploy")
+
+    stats = service.last_stats
+    assert stats["daily"] == 1
+    assert stats["longterm"] == 1
+    assert stats["returned"] >= 1
+    assert "latency_ms" in stats
+    assert stats["fusion"] == "rrf"
+
+
+def test_recall_dedupes_near_duplicate_longterm_hits(tmp_path: Path) -> None:
+    daily = DailyStore(tmp_path)
+    first = (
+        "The Apollo release deploys to Kubernetes in the production cluster "
+        "every Friday at noon UTC."
+    )
+    second = (
+        "The Apollo release deploys to Kubernetes in the production cluster "
+        "each Friday at noon UTC."
+    )
+
+    class Backend(FakeBackend):
+        def recall(self, query: str, top_k: int = 8, **options: Any) -> dict[str, Any]:
+            return {
+                "memories": [
+                    {"memory": {"id": "m1", "content": first}, "score": 0.9},
+                    {"memory": {"id": "m2", "content": second}, "score": 0.8},
+                ]
+            }
+
+    service = MemoryRecallService(daily, lambda: Backend(), top_k=5)
+    items, _note = service.collect("Apollo deployment")
+
+    assert len([item for item in items if item.source == "longterm"]) == 1
+    assert service.last_stats["duplicates"] == 1
+
+
+def test_recall_rerank_disabled_keeps_near_duplicates(tmp_path: Path) -> None:
+    daily = DailyStore(tmp_path)
+    first = (
+        "The Apollo release deploys to Kubernetes in the production cluster "
+        "every Friday at noon UTC."
+    )
+    second = (
+        "The Apollo release deploys to Kubernetes in the production cluster "
+        "each Friday at noon UTC."
+    )
+
+    class Backend(FakeBackend):
+        def recall(self, query: str, top_k: int = 8, **options: Any) -> dict[str, Any]:
+            return {
+                "memories": [
+                    {"memory": {"id": "m1", "content": first}, "score": 0.9},
+                    {"memory": {"id": "m2", "content": second}, "score": 0.8},
+                ]
+            }
+
+    service = MemoryRecallService(daily, lambda: Backend(), top_k=5, rerank=False)
+    items, _note = service.collect("Apollo deployment")
+
+    assert len([item for item in items if item.source == "longterm"]) == 2
+
+
+def test_memory_doctor_reports_recall_controls(tmp_path: Path) -> None:
+    hook = MemoryHook(config_for(tmp_path), client=FakeBackend())
+    config = hook.doctor()["config"]
+    assert config["recall_fusion"] == "rrf"
+    assert config["recall_cache_ttl"] == 300.0
+    assert config["recall_rerank"] is True
+    assert isinstance(config["recall_last"], dict)
+
+
+def test_daily_store_upgrades_legacy_schema_version(tmp_path: Path) -> None:
+    moment = datetime(2026, 10, 26, 12, tzinfo=UTC)
+    store = DailyStore(tmp_path, clock=lambda: moment)
+    store.append("user", "schema upgrade probe")
+
+    with sqlite3.connect(str(store.path_for(moment.date()))) as conn:
+        assert int(conn.execute("PRAGMA user_version").fetchone()[0]) == 3
+        rows = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        ).fetchall()
+    names = {row[0] for row in rows}
+    assert "messages_fts" in names
+
+
+def test_daily_store_uses_trigram_for_cjk_when_available(tmp_path: Path) -> None:
+    moment = datetime(2026, 10, 26, 12, tzinfo=UTC)
+    store = DailyStore(tmp_path, clock=lambda: moment)
+    store.append("user", "本日のデプロイは月曜日です。")
+
+    with sqlite3.connect(str(store.path_for(moment.date()))) as conn:
+        has_trigram = store._has_table(conn, "messages_fts_tri")
+    if not has_trigram:
+        pytest.skip("SQLite built without the trigram tokenizer")
+
+    hits = store.search("プロイは月曜", days=1)
+    assert [hit.message_id for hit in hits] == [1]
+
+
+def test_cortexdb_client_caches_health_probes() -> None:
+    server, thread = _serve(_ClientHandler)
+    try:
+        port = server.server_address[1]
+        client = CortexDBClient("127.0.0.1:" + str(port), token="secret")
+        assert client.health() is True
+        assert client.health() is True
+        assert server.health_calls == 1
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_dream_merges_near_duplicate_memories(tmp_path: Path) -> None:
+    now = datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC)
+    config = config_for(tmp_path, dream_merge_jaccard=0.85)
+    config.ensure_directories()
+    daily = DailyStore(config.daily_dir, clock=lambda: now)
+    backend = FakeBackend()
+    first = (
+        "The Apollo release deploys to Kubernetes in the production cluster "
+        "every Friday at noon UTC."
+    )
+    second = (
+        "The Apollo release deploys to Kubernetes in the production cluster "
+        "each Friday at noon UTC."
+    )
+    for memory_id, content in (("a", first), ("b", second)):
+        backend.save_memory(
+            {
+                "memory_id": memory_id,
+                "content": content,
+                "importance": 0.5,
+                "metadata": {"sora_kind": "verbatim", "dream_round": 0},
+            }
+        )
+
+    report = DreamRunner(config, daily, backend, clock=lambda: now).run()
+
+    merges = [action for action in report["actions"] if action["op"] == "merge"]
+    assert len(merges) == 1
+    assert merges[0]["sources"] == ["a", "b"]

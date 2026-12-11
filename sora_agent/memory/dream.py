@@ -475,7 +475,11 @@ class DreamRunner:
         now: datetime,
         dry_run: bool,
     ) -> None:
-        groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        threshold = self.config.dream_merge_jaccard
+        groups: list[list[dict[str, Any]]] = []
+        group_tokens: list[set[str]] = []
+        group_texts: list[set[str]] = []
+        group_users: list[str] = []
         for record in records:
             metadata = _metadata(record)
             if _kind(metadata) in {"merged", "conflict", "inferred_link"}:
@@ -483,13 +487,27 @@ class DreamRunner:
             normalized = _normalize(str(record.get("content") or ""))
             if len(normalized) < 40:
                 continue
-            groups.setdefault(
-                (_record_user_id(record, self.config.user_id), normalized),
-                [],
-            ).append(record)
+            record_tokens = _tokens(record)
+            user_id = _record_user_id(record, self.config.user_id)
+            for index, group in enumerate(groups):
+                if group_users[index] != user_id:
+                    continue
+                if (
+                    normalized not in group_texts[index]
+                    and _jaccard(group_tokens[index], record_tokens) < threshold
+                ):
+                    continue
+                group.append(record)
+                group_tokens[index] |= record_tokens
+                group_texts[index].add(normalized)
+                break
+            else:
+                groups.append([record])
+                group_tokens.append(set(record_tokens))
+                group_texts.append({normalized})
+                group_users.append(user_id)
         created = 0
-        for _group_key in sorted(groups):
-            group = groups[_group_key]
+        for group in groups:
             if len(group) < 2 or created >= self.config.dream_max_merges:
                 continue
             ids = sorted(str(item.get("id")) for item in group)

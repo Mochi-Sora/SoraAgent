@@ -7,11 +7,20 @@ runtime dependency.
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
 import threading
+import time
 from typing import Any, Protocol
 from urllib.parse import urlencode, urlsplit
+
+# Read-only POST endpoints; safe to retry once after a transport failure.
+_IDEMPOTENT_PATHS = {
+    "/v1/recall",
+    "/v1/memory/search",
+    "/v1/tools/memory_list_all",
+}
 
 
 class CortexDBError(RuntimeError):
@@ -50,7 +59,49 @@ class CortexDBClient:
         self.port = parsed.port or 47822
         self.token = token or ""
         self.timeout = float(timeout)
-        self._lock = threading.Lock()
+        self._idle: list[http.client.HTTPConnection] = []
+        self._idle_lock = threading.Lock()
+        self._max_idle = 4
+        self._clock = time.monotonic
+        self._health: tuple[float, bool] | None = None
+        self._health_success_ttl = 30.0
+        self._health_failure_ttl = 5.0
+        self._info: tuple[float, dict[str, Any]] | None = None
+        self._info_ttl = 300.0
+
+    def _new_connection(self) -> http.client.HTTPConnection:
+        return http.client.HTTPConnection(self.host, self.port, timeout=self.timeout)
+
+    def _acquire(self) -> http.client.HTTPConnection:
+        with self._idle_lock:
+            if self._idle:
+                return self._idle.pop()
+        return self._new_connection()
+
+    def _release(self, conn: http.client.HTTPConnection) -> None:
+        with self._idle_lock:
+            if len(self._idle) < self._max_idle:
+                self._idle.append(conn)
+                return
+        self._discard(conn)
+
+    @staticmethod
+    def _discard(conn: http.client.HTTPConnection) -> None:
+        with contextlib.suppress(Exception):  # closing a broken socket is best-effort
+            conn.close()
+
+    def _perform(
+        self,
+        conn: http.client.HTTPConnection,
+        method: str,
+        path: str,
+        body: bytes | None,
+        headers: dict[str, str],
+    ) -> tuple[int, bytes, bool]:
+        conn.request(method, path, body=body, headers=headers)
+        response = conn.getresponse()
+        raw = response.read()
+        return response.status, raw, bool(getattr(response, "will_close", True))
 
     def _request(
         self,
@@ -71,20 +122,33 @@ class CortexDBClient:
             headers["Content-Type"] = "application/json"
         if self.token:
             headers["Authorization"] = "Bearer " + self.token
-        with self._lock:
-            conn = http.client.HTTPConnection(
-                self.host, self.port, timeout=self.timeout
-            )
+        target = path.split("?", 1)[0]
+        retryable = method in {"GET", "DELETE"} or target in _IDEMPOTENT_PATHS
+        attempts = 2 if retryable else 1
+        status = 0
+        raw = b""
+        failure: Exception | None = None
+        for _ in range(attempts):
+            conn = self._acquire()
             try:
-                conn.request(method, path, body=body, headers=headers)
-                response = conn.getresponse()
-                raw = response.read()
-            except OSError as exc:
-                raise CortexDBUnavailable(str(exc)) from exc
-            finally:
-                conn.close()
+                status, raw, will_close = self._perform(
+                    conn, method, path, body, headers
+                )
+            except (OSError, http.client.HTTPException) as exc:
+                self._discard(conn)
+                failure = exc
+                continue
+            if will_close:
+                self._discard(conn)
+            else:
+                self._release(conn)
+            failure = None
+            break
+        if failure is not None:
+            self._health = (self._clock(), False)
+            raise CortexDBUnavailable(str(failure)) from failure
         text = raw.decode("utf-8", errors="replace")
-        if response.status < 200 or response.status >= 300:
+        if status < 200 or status >= 300:
             message = text
             try:
                 decoded = json.loads(text)
@@ -92,24 +156,39 @@ class CortexDBClient:
                     message = str(decoded.get("error") or decoded.get("message") or text)
             except ValueError:
                 pass
-            raise CortexDBError(response.status, message)
+            raise CortexDBError(status, message)
         if not text:
             return {}
         try:
             return json.loads(text)
         except ValueError as exc:
-            raise CortexDBError(response.status, "invalid JSON response") from exc
+            raise CortexDBError(status, "invalid JSON response") from exc
 
     def health(self) -> bool:
+        now = self._clock()
+        cached = self._health
+        if cached is not None:
+            checked, ok = cached
+            ttl = self._health_success_ttl if ok else self._health_failure_ttl
+            if now - checked < ttl:
+                return ok
         try:
             payload = self._request("GET", "/v1/health")
+            ok = bool(payload.get("ok", True)) if isinstance(payload, dict) else True
         except CortexDBError:
-            return False
-        return bool(payload.get("ok", True)) if isinstance(payload, dict) else True
+            ok = False
+        self._health = (self._clock(), ok)
+        return ok
 
-    def info(self) -> dict[str, Any]:
+    def info(self, force: bool = False) -> dict[str, Any]:
+        now = self._clock()
+        cached = self._info
+        if not force and cached is not None and now - cached[0] < self._info_ttl:
+            return dict(cached[1])
         payload = self._request("GET", "/v1/info")
-        return payload if isinstance(payload, dict) else {}
+        result = payload if isinstance(payload, dict) else {}
+        self._info = (self._clock(), result)
+        return dict(result)
 
     def save_memory(self, payload: dict[str, Any]) -> dict[str, Any]:
         response = self._request("POST", "/v1/memory", payload)
