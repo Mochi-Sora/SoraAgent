@@ -6,6 +6,23 @@ Versions before 0.2.0 were development builds: they were not tagged or published
 as GitHub releases, so the 0.1.x entries below are history rather than
 installable tags.
 
+## [0.5.2] - 2026-12-11
+
+### Fixed
+
+- Cleared all pyright diagnostics across `sora_agent`, `tests`, and `bench`.
+  The fixes are typing-only: rename a shadowed local in `execute_code`, initialize
+  the dream save error before its retry loop, align the Teams transport protocol
+  with its implementation, narrow test unions, and declare test-server
+  attributes. No runtime behavior changed.
+- `sora update` uses the explicit safe tar branch instead of an untyped keyword
+  spread.
+
+### Changed
+
+- `pyrightconfig.json` now includes `bench` and adds the repository root to
+  `extraPaths`, so the benchmark script resolves the local package.
+
 ## [0.5.1] - 2026-12-11
 
 ### Fixed

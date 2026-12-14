@@ -350,6 +350,7 @@ def test_chat_handler_can_call_a_specialist_tool(tmp_path):
         delegate=False,
     )
     reply = handler.handle(InboundMessage("cli", "local", "42", "research this"))
+    assert isinstance(reply, str)
     assert "final answer" in reply
     tool_messages = [
         message.content

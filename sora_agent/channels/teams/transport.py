@@ -39,7 +39,14 @@ class TeamsTransport(Protocol):
         """Verify a Bot Framework bearer token."""
         ...
 
-    def download(self, url: str, max_bytes: int) -> bytes:
+    def download(
+        self,
+        url: str,
+        max_bytes: int,
+        *,
+        allowed_hosts: tuple[str, ...] | None = None,
+        validate_public: bool = False,
+    ) -> bytes:
         """Download one attachment."""
         ...
 

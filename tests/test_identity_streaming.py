@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from sora_agent.channels.chat import ChatHandler
-from sora_agent.channels.types import STREAM_DELTA_KIND, InboundMessage
+from sora_agent.channels.types import STREAM_DELTA_KIND, InboundMessage, TurnReply
 from sora_agent.identity import IdentityConfig, IdentityStore
 from sora_agent.identity_provider import IdentityProvider
 from sora_agent.providers import Message, ModelTurn
@@ -110,6 +110,7 @@ def test_handler_does_not_append_a_second_message_when_the_edit_is_hidden(
 
     reply = handler.handle(_inbound())
 
+    assert isinstance(reply, TurnReply)
     assert reply.delivered is True
     deltas = [
         message.content

@@ -1,5 +1,6 @@
 {
-  "include": ["sora_agent", "tests"],
+  "include": ["sora_agent", "tests", "bench"],
+  "extraPaths": ["."],
   "venvPath": ".",
   "venv": ".venv",
   "pythonVersion": "3.11",

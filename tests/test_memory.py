@@ -281,6 +281,7 @@ def test_backup_reports_missing_zstd_support(tmp_path: Path, monkeypatch) -> Non
 
 class _ClientServer(ThreadingHTTPServer):
     requests: list[tuple[str, str, Any]]
+    health_calls: int
 
 
 class _ClientHandler(BaseHTTPRequestHandler):
@@ -445,7 +446,9 @@ def test_recall_uses_configured_daily_window() -> None:
             return []
 
     daily = RecordingDaily()
-    service = MemoryRecallService(daily, retrieval_mode="lexical", daily_days=3)
+    service = MemoryRecallService(
+        cast(DailyStore, daily), retrieval_mode="lexical", daily_days=3
+    )
 
     service.collect("alpha", scope="daily")
 
@@ -460,7 +463,9 @@ def test_recall_logs_daily_search_failure(caplog) -> None:
         def pending_days(self, now=None):
             return []
 
-    service = MemoryRecallService(FailingDaily(), retrieval_mode="lexical")
+    service = MemoryRecallService(
+        cast(DailyStore, FailingDaily()), retrieval_mode="lexical"
+    )
     with caplog.at_level(logging.WARNING, logger="sora_agent.memory.recall"):
         items, note = service.collect("alpha", scope="daily")
 
@@ -1584,6 +1589,7 @@ def test_dream_transfer_uses_the_daily_user_id(tmp_path: Path) -> None:
         False,
     )
     assert error == ""
+    assert payload is not None
     assert payload["user_id"] == "telegram:alice"
 
 

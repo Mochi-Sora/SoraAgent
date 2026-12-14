@@ -46,7 +46,9 @@ class FakeTransport:
             raise TeamsError("bad token")
         return {"serviceUrl": service_url}
 
-    def download(self, url, max_bytes):
+    def download(
+        self, url, max_bytes, *, allowed_hosts=None, validate_public=False
+    ):
         self.downloads.append((url, max_bytes))
         return b"file"
 

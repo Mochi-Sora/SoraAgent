@@ -15,9 +15,19 @@ import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from sora_agent.memory.daily import DailyStore
-from sora_agent.toolpack.delegation import register_delegation_tools
-from sora_agent.tools import Tool, ToolRegistry
+# The benchmark runs against the installed package (`.venv/bin/python
+# bench/baseline.py`), so these imports are resolved at runtime. Some editors
+# analyze `bench/` outside the project's configured extra paths.
+from sora_agent.memory.daily import (  # pyright: ignore[reportMissingImports]
+    DailyStore,
+)
+from sora_agent.toolpack.delegation import (  # pyright: ignore[reportMissingImports]
+    register_delegation_tools,
+)
+from sora_agent.tools import (  # pyright: ignore[reportMissingImports]
+    Tool,
+    ToolRegistry,
+)
 
 
 def _timed(label: str, func, repeats: int = 1) -> float:

@@ -9,6 +9,7 @@ the safety implications.
 from __future__ import annotations
 
 import copy
+import importlib
 import importlib.util
 import json
 import os
@@ -664,7 +665,7 @@ def _desktop_bridge_command() -> list[str] | None:
         if Path(candidate).exists():
             return [candidate]
     try:
-        import sora_desktop  # noqa: F401
+        importlib.import_module("sora_desktop")
     except ImportError:
         return None
     return [sys.executable, "-m", "sora_desktop"]
@@ -681,10 +682,10 @@ def _bridge_version() -> str | None:
 
 def _bridge_module_version() -> str | None:
     try:
-        import sora_desktop
+        module = importlib.import_module("sora_desktop")
     except ImportError:
         return None
-    return str(getattr(sora_desktop, "__version__", "")) or None
+    return str(getattr(module, "__version__", "")) or None
 
 
 def _bridge_running() -> bool:

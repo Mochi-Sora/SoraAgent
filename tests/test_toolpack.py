@@ -6,7 +6,7 @@ import threading
 import time
 from datetime import UTC
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -605,10 +605,10 @@ def test_web_redirect_guard_rejects_private_destinations() -> None:
     with pytest.raises(ValueError, match="private, loopback"):
         handler.redirect_request(
             request,
-            None,
+            cast(Any, None),
             302,
             "Found",
-            {},
+            cast(Any, {}),
             "http://127.0.0.1:8080/secret",
         )
 
@@ -700,7 +700,7 @@ def test_web_extract_runs_in_a_child_process(tmp_path):
             self.end_headers()
             self.wfile.write(body)
 
-        def log_message(self, *args):
+        def log_message(self, format: str, *args: Any) -> None:
             return
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)

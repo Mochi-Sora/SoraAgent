@@ -880,7 +880,11 @@ class StateManager:
                 if _os.name == "nt":
                     import msvcrt
 
-                    msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+                    msvcrt.locking(  # pyright: ignore[reportAttributeAccessIssue]
+                        handle.fileno(),
+                        msvcrt.LK_LOCK,  # pyright: ignore[reportAttributeAccessIssue]
+                        1,
+                    )
                 else:
                     import fcntl
 
@@ -891,7 +895,11 @@ class StateManager:
                     if _os.name == "nt":
                         import msvcrt
 
-                        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                        msvcrt.locking(  # pyright: ignore[reportAttributeAccessIssue]
+                            handle.fileno(),
+                            msvcrt.LK_UNLCK,  # pyright: ignore[reportAttributeAccessIssue]
+                            1,
+                        )
                     else:
                         import fcntl
 

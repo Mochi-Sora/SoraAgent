@@ -375,7 +375,7 @@ def _extract_tar(archive: Path, dest: Path) -> None:
     dest.mkdir(parents=True, exist_ok=True)
     # ``filter="data"`` is the safe default since Python 3.12 (and 3.11.4+);
     # passing it explicitly also silences the 3.14 deprecation warning.
-    extract_filter = {"filter": "data"} if hasattr(tarfile, "data_filter") else {}
+    has_filter = hasattr(tarfile, "data_filter")
     try:
         with tarfile.open(archive, "r:gz") as tar:
             for member in tar.getmembers():
@@ -384,7 +384,10 @@ def _extract_tar(archive: Path, dest: Path) -> None:
                     raise UpdateError("archive contains an unsupported link")
                 if not (member.isfile() or member.isdir()):
                     continue
-                tar.extract(member, dest, **extract_filter)
+                if has_filter:
+                    tar.extract(member, dest, filter="data")
+                else:
+                    tar.extract(member, dest)
     except UpdateError:
         raise
     except (OSError, tarfile.TarError) as exc:

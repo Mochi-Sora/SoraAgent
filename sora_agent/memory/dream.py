@@ -394,6 +394,7 @@ class DreamRunner:
         if dry_run:
             return payload, ""
         attempts = 2 if attempts_before <= 0 else 1
+        error = f"save {memory_id}: no attempt ran"
         for _ in range(attempts):
             try:
                 existing = self.backend.get_memory(memory_id)
