@@ -23,7 +23,7 @@
 
 **SoraAgent is a model-agnostic Python agent runtime for people who want to understand, audit, and own the loop.** You bring a chat model; SoraAgent gives it tools, files, chat channels, persistent identity and memory, a calendar, a per-session state document, and a native desktop client — with approval and quality gates around consequential work. It runs on your machine or your server.
 
-> **Benchmark status:** the public live scoreboard's latest run is **86.3/100 on SoraAgent 0.4.0**. The harness is now **v0.12.0** (14 capability suites + 1 conformance suite, 18 gates); a fresh live pass on SoraAgent 0.5.1 is pending.
+> **Benchmark status:** the public live scoreboard's latest run is **86.3/100 on SoraAgent 0.4.0**. The harness is now **v0.12.0** (14 capability suites + 1 conformance suite, 18 gates); a fresh live pass on SoraAgent 0.5.2 is pending.
 
 ## At a glance
 
