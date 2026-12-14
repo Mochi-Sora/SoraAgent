@@ -6,9 +6,10 @@
     Installs SoraAgent into an isolated virtual environment, puts the sora,
     sora-gateway, and sora-memory commands on your PATH, and launches the
     Recommended or Advanced setup wizard. Both setup paths offer to install and
-    start the SoraDesk bridge. Use -NoSetup for install-only, -WithBridge or
-    -NoBridge to pre-answer the bridge step.
-    Run `sora update` to upgrade. Requires Python 3.11 or newer.
+    start the SoraDesk bridge. Missing system prerequisites (Python 3.11+ and pip)
+    are installed with winget when available; use -NoDeps to skip that step.
+    Use -NoSetup for install-only, -WithBridge or -NoBridge to pre-answer the
+    bridge step. Run `sora update` to upgrade. Requires Python 3.11 or newer.
 
 .EXAMPLE
     irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/main/install.ps1 | iex
@@ -45,6 +46,10 @@
     $Purge = $false
     $NoPath = $false
     $NoSetup = $false
+    $InstallDeps = $true
+    if ($env:SORA_NO_DEPS -and $env:SORA_NO_DEPS -match '^(1|true|yes|on)$') {
+        $InstallDeps = $false
+    }
     $Help = $false
 
     function Get-OptionValue {
@@ -103,6 +108,7 @@
                 break
             }
             '^(--?nopath|--no-path)$' { $NoPath = $true; break }
+            '^(--?no-deps)$' { $InstallDeps = $false; break }
             '^(--?uninstall)$' { $Uninstall = $true; break }
             '^(--?purge)$' { $Purge = $true; break }
             '^(--?help|-h)$' { $Help = $true; break }
@@ -163,13 +169,14 @@ Options:
   -InstallDir DIR    Install root (default: $InstallDir)
   -BinDir DIR        Directory for command wrappers (default: $BinDir)
   -NoPath            Do not add the bin directory to your user PATH
+  -NoDeps            Do not install missing system prerequisites
   -Uninstall         Remove SoraAgent
   -Purge             With -Uninstall, also delete ~\.sora_agent data
   -Help              Show this help
 
 Environment variables:
   SORA_VERSION, SORA_EXTRAS, SORA_MODE, SORA_SOURCE, SORA_INSTALL_DIR,
-  SORA_BIN_DIR, SORA_PYTHON, SORA_REPO, SORA_BRIDGE
+  SORA_BIN_DIR, SORA_PYTHON, SORA_REPO, SORA_BRIDGE, SORA_NO_DEPS
 
 Examples:
   irm .../install.ps1 | iex
@@ -264,6 +271,53 @@ Examples:
         }
 
         throw "Python 3.11 or newer is required, but it was not found. Install it from https://www.python.org/downloads/ (or 'winget install Python.Python.3.12') and re-run this installer."
+    }
+
+    function Test-PythonAvailable {
+        try {
+            $null = Find-Python
+            return $true
+        } catch {
+            return $false
+        }
+    }
+
+    function Install-Dependencies {
+        if (-not $InstallDeps) { return }
+        if (Test-PythonAvailable) { return }
+
+        $winget = Get-Command winget -ErrorAction SilentlyContinue
+        if (-not $winget) {
+            Write-Warn "Python 3.11+ was not found and winget is unavailable."
+            return
+        }
+
+        Write-Info "Python 3.11+ was not found; installing it with winget..."
+        $wingetCommand = if ($winget.Source) { $winget.Source } else { "winget" }
+        try {
+            & $wingetCommand install --id Python.Python.3.13 -e --source winget --silent --accept-package-agreements --accept-source-agreements
+        } catch {
+            Write-Warn "winget could not install Python: $($_.Exception.Message)"
+            return
+        }
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warn "winget could not install Python (exit $LASTEXITCODE)."
+            return
+        }
+
+        $machinePath = [Environment]::GetEnvironmentVariable("Path", "Machine")
+        $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+        $env:Path = (@($machinePath, $userPath, $env:Path) | Where-Object { $_ }) -join ";"
+
+        if (-not (Test-PythonAvailable) -and $env:LOCALAPPDATA) {
+            $launcher = Join-Path $env:LOCALAPPDATA "Programs\Python\Launcher\py.exe"
+            if (Test-Path $launcher) {
+                $env:Path = (Split-Path $launcher) + ";" + $env:Path
+            }
+        }
+        if (-not (Test-PythonAvailable)) {
+            Write-Warn "Python was installed but is not visible yet; open a new terminal and re-run the installer."
+        }
     }
 
     function Resolve-Source {
@@ -378,8 +432,19 @@ Examples:
         # ignored; newer PowerShell versions do not need this
     }
 
+    Install-Dependencies
     $python = Find-Python
     $pyArgs = @($python.Args)
+
+    & $python.File @pyArgs -m pip --version 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Info "pip was not found for this Python; bootstrapping it..."
+        & $python.File @pyArgs -m ensurepip --upgrade
+        if ($LASTEXITCODE -ne 0) {
+            throw "Python is missing pip and ensurepip failed; repair the Python installation and re-run"
+        }
+    }
+
     $pythonVersion = (& $python.File @pyArgs -c 'import sys; print("{}.{}.{}".format(*sys.version_info[:3]))' | Out-String).Trim()
     Write-Info "Using Python $pythonVersion"
 

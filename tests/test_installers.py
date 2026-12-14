@@ -101,3 +101,22 @@ def test_installers_offer_automatic_setup_modes() -> None:
     assert "--?no-setup" in windows
     assert "setup --mode $Mode" in windows
     assert "SORA_MODE" in windows
+
+
+def test_installers_install_missing_prerequisites() -> None:
+    shell = (ROOT / "install.sh").read_text(encoding="utf-8")
+    windows = (ROOT / "install.ps1").read_text(encoding="utf-8")
+
+    assert "ensure_system_dependencies" in shell
+    assert "--no-deps" in shell
+    assert "SORA_NO_DEPS" in shell
+    for manager in ("apt-get", "dnf", "pacman", "zypper", "apk", "brew"):
+        assert manager in shell
+    for package in ("python3.13", "python3.12", "python3.11"):
+        assert package in shell
+
+    assert "Install-Dependencies" in windows
+    assert "NoDeps" in windows
+    assert "SORA_NO_DEPS" in windows
+    assert "winget" in windows
+    assert "ensurepip" in windows

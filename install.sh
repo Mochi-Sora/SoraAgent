@@ -5,7 +5,9 @@
 #
 # Installs SoraAgent into an isolated virtual environment, puts the `sora`,
 # `sora-gateway`, and `sora-memory` commands on your PATH, and launches the
-# Recommended or Advanced setup wizard. Both setup paths offer to install and
+# Recommended or Advanced setup wizard. Missing system prerequisites (curl/wget,
+# tar, and Python 3.11+) are installed with the detected package manager first;
+# use --no-deps to skip that step. Both setup paths offer to install and
 # start the SoraDesk bridge. Use --no-setup for install-only, --with-bridge or
 # --no-bridge to pre-answer the bridge step. Run `sora update` to upgrade.
 # Requires Python 3.11 or newer.
@@ -28,6 +30,10 @@ UNINSTALL=0
 PURGE=0
 NO_PATH=0
 NO_SETUP=0
+INSTALL_DEPS=1
+case "${SORA_NO_DEPS:-}" in
+    1|true|TRUE|yes|YES|on|ON) INSTALL_DEPS=0 ;;
+esac
 
 usage() {
     cat <<EOF
@@ -49,13 +55,14 @@ Options:
       --install-dir DIR   Install root (default: $INSTALL_DIR)
       --bin-dir DIR       Directory for command wrappers (default: $BIN_DIR)
       --no-path           Do not add the bin directory to your shell profile
+      --no-deps           Do not install missing system prerequisites
       --uninstall         Remove SoraAgent
       --purge             With --uninstall, also delete ~/.sora_agent data
   -h, --help              Show this help
 
 Environment variables:
   SORA_VERSION, SORA_EXTRAS, SORA_MODE, SORA_SOURCE, SORA_INSTALL_DIR,
-  SORA_BIN_DIR, SORA_PYTHON, SORA_REPO, SORA_BRIDGE
+  SORA_BIN_DIR, SORA_PYTHON, SORA_REPO, SORA_BRIDGE, SORA_NO_DEPS
 
 Examples:
   curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/main/install.sh | bash
@@ -232,6 +239,10 @@ while [ "$#" -gt 0 ]; do
             NO_PATH=1
             shift
             ;;
+        --no-deps)
+            INSTALL_DEPS=0
+            shift
+            ;;
         --uninstall)
             UNINSTALL=1
             shift
@@ -294,6 +305,142 @@ if [ -d "$INSTALL_DIR" ] && [ -n "$(ls -A "$INSTALL_DIR" 2>/dev/null || true)" ]
     die "$INSTALL_DIR is not empty and does not look like a SoraAgent install"
 fi
 
+PM=""
+APT_UPDATED=0
+
+find_python_command() {
+    for candidate in python3.14 python3.13 python3.12 python3.11 python3 python; do
+        if command -v "$candidate" >/dev/null 2>&1 \
+            && "$candidate" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
+            command -v "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
+detect_pkg_manager() {
+    if [ -n "$PM" ]; then
+        return 0
+    fi
+    for candidate in apt-get dnf yum pacman zypper apk brew; do
+        if command -v "$candidate" >/dev/null 2>&1; then
+            PM=$candidate
+            return 0
+        fi
+    done
+    return 1
+}
+
+run_privileged() {
+    if [ "$(id -u)" -eq 0 ]; then
+        "$@"
+    elif command -v sudo >/dev/null 2>&1; then
+        sudo "$@"
+    else
+        return 1
+    fi
+}
+
+pkg_install() {
+    [ -n "$PM" ] || return 1
+    case "$PM" in
+        apt-get)
+            if [ "$APT_UPDATED" -eq 0 ]; then
+                run_privileged env DEBIAN_FRONTEND=noninteractive apt-get update -qq \
+                    || return 1
+                APT_UPDATED=1
+            fi
+            run_privileged env DEBIAN_FRONTEND=noninteractive \
+                apt-get install -y --no-install-recommends "$@"
+            ;;
+        dnf|yum) run_privileged "$PM" install -y "$@" ;;
+        pacman) run_privileged pacman -Sy --needed --noconfirm "$@" ;;
+        zypper) run_privileged zypper --non-interactive install "$@" ;;
+        apk) run_privileged apk add --no-cache "$@" ;;
+        brew) brew install "$@" ;;
+        *) return 1 ;;
+    esac
+}
+
+install_python_from_pm() {
+    case "$PM" in
+        apt-get)
+            for base in python3.13 python3.12 python3.11; do
+                if command -v apt-cache >/dev/null 2>&1 \
+                    && apt-cache show "$base" >/dev/null 2>&1; then
+                    packages="$base"
+                    if apt-cache show "${base}-venv" >/dev/null 2>&1; then
+                        packages="$packages ${base}-venv"
+                    fi
+                    if apt-cache show "${base}-pip" >/dev/null 2>&1; then
+                        packages="$packages ${base}-pip"
+                    fi
+                    pkg_install $packages && return 0
+                fi
+            done
+            pkg_install python3 python3-venv python3-pip
+            ;;
+        dnf|yum)
+            pkg_install python3 python3-pip
+            ;;
+        pacman)
+            pkg_install python python-pip
+            ;;
+        zypper)
+            pkg_install python3 python3-pip
+            ;;
+        apk)
+            pkg_install python3 py3-pip python3-dev gcc musl-dev libffi-dev openssl-dev
+            ;;
+        brew)
+            brew install python@3.13 || brew install python
+            ;;
+        *) return 1 ;;
+    esac
+}
+
+ensure_system_dependencies() {
+    [ "$INSTALL_DEPS" -eq 1 ] || return 0
+
+    missing=""
+    if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
+        missing="$missing curl"
+    fi
+    if ! command -v tar >/dev/null 2>&1; then
+        missing="$missing tar"
+    fi
+    if [ -z "$PYTHON_BIN" ] && ! find_python_command >/dev/null 2>&1; then
+        missing="$missing python"
+    fi
+    [ -n "$missing" ] || return 0
+
+    if ! detect_pkg_manager; then
+        warn "missing prerequisites:$missing (no supported package manager was found)"
+        return 0
+    fi
+
+    info "Missing prerequisites:$missing; installing with $PM..."
+    case " $missing " in
+        *" curl "*) pkg_install curl ca-certificates || warn "could not install curl" ;;
+    esac
+    case " $missing " in
+        *" tar "*) pkg_install tar || warn "could not install tar" ;;
+    esac
+    case " $missing " in
+        *" python "*)
+            if ! install_python_from_pm; then
+                warn "could not install Python 3.11+ with $PM"
+            elif ! find_python_command >/dev/null 2>&1; then
+                warn "$PM did not provide Python 3.11+"
+            fi
+            ;;
+    esac
+    hash -r 2>/dev/null || true
+}
+
+ensure_system_dependencies
+
 command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1 \
     || die "curl or wget is required to download SoraAgent"
 
@@ -323,7 +470,7 @@ find_python() {
         fi
     done
 
-    die "Python 3.11 or newer is required, but it was not found. Install it (for example 'sudo dnf install python3.11' or 'sudo apt install python3.11') or set SORA_PYTHON, then re-run this installer."
+    die "Python 3.11 or newer is required, but it was not found. The installer tried your system package manager. On Ubuntu 22.04 or older, use deadsnakes or pyenv; on macOS, use Homebrew. Alternatively, set SORA_PYTHON and re-run this installer."
 }
 
 fetch_stdout() {

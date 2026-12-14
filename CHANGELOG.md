@@ -6,6 +6,17 @@ Versions before 0.2.0 were development builds: they were not tagged or published
 as GitHub releases, so the 0.1.x entries below are history rather than
 installable tags.
 
+## [0.5.3] - 2026-12-14
+
+### Changed
+
+- The one-line installers now detect and install missing system prerequisites
+  before installing SoraAgent: `curl`/`wget`, `tar`, and Python 3.11+ through
+  apt, dnf/yum, pacman, zypper, apk, or brew, and Python plus pip through winget
+  on Windows. Windows also runs `ensurepip` when the interpreter lacks pip.
+  Pass `--no-deps` / `-NoDeps` or set `SORA_NO_DEPS=1` to manage prerequisites
+  yourself.
+
 ## [0.5.2] - 2026-12-11
 
 ### Fixed
