@@ -7,7 +7,7 @@
 <p align="center"><strong>The self-hosted agent runtime that stays small, explicit, and yours.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/Mochi-Sora/SoraAgent/releases"><img src="https://img.shields.io/badge/version-0.5.3-1f6feb" alt="Version 0.5.3"></a>
+  <a href="https://github.com/Mochi-Sora/SoraAgent/releases"><img src="https://img.shields.io/badge/version-0.5.4-1f6feb" alt="Version 0.5.4"></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.11%2B-3776ab" alt="Python 3.11+"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-2ea44f" alt="AGPL-3.0-only"></a>
   <a href="https://github.com/Mochi-Sora/SoraAgent-Benchmarks"><img src="https://img.shields.io/badge/live%20benchmark%20%C2%B7%200.4.0-86.3%2F100-6f42c1" alt="Live benchmark 86.3/100 on SoraAgent 0.4.0"></a>
@@ -23,7 +23,7 @@
 
 **SoraAgent is a model-agnostic Python agent runtime for people who want to understand, audit, and own the loop.** You bring a chat model; SoraAgent gives it tools, files, chat channels, persistent identity and memory, a calendar, a per-session state document, and a native desktop client — with approval and quality gates around consequential work. It runs on your machine or your server.
 
-> **Benchmark status:** the public live scoreboard's latest run is **86.3/100 on SoraAgent 0.4.0**. The harness is now **v0.12.0** (14 capability suites + 1 conformance suite, 18 gates); a fresh live pass on SoraAgent 0.5.3 is pending.
+> **Benchmark status:** the public live scoreboard's latest run is **86.3/100 on SoraAgent 0.4.0**. The harness is now **v0.12.0** (14 capability suites + 1 conformance suite, 18 gates); a fresh live pass on SoraAgent 0.5.4 is pending.
 
 ## At a glance
 
@@ -128,7 +128,9 @@ No model key yet? Choose the offline mock provider in setup and try the full loo
 
 - Python **3.11+** (declared in `pyproject.toml`; static checks target 3.11).
   The one-line installers can install Python, `curl`/`wget`, and `tar` for you
-  with the system package manager; `--no-deps` (`-NoDeps`) opts out.
+  with the system package manager, falling back to a standalone Python build
+  when your repositories only ship an older Python; `--no-deps` (`-NoDeps`) opts
+  out.
 - No mandatory third-party dependencies.
 - Optional:
   - `openai>=1.0` for the OpenAI-compatible provider (`pip install 'sora-agent[openai]'`).
@@ -154,20 +156,23 @@ No model key yet? Choose the offline mock provider in setup and try the full loo
 **macOS / Linux**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.3/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.4/install.sh | bash
 ```
 
 **Windows (PowerShell)**
 
 ```powershell
-irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.3/install.ps1 | iex
+irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.4/install.ps1 | iex
 ```
 
 Windows PowerShell 5.1 or newer; installs per-user. Both one-line installers
 check for `curl`/`wget`, `tar`, and Python **3.11+**, and install anything missing
 with the system package manager before installing SoraAgent: apt, dnf/yum,
-pacman, zypper, apk, brew on macOS/Linux, and winget on Windows. Windows also
-bootstraps `pip` with `ensurepip` when the interpreter lacks it. Pass
+pacman, zypper, apk, brew on macOS/Linux, and winget on Windows. On macOS/Linux
+the installer installs versioned Python packages when available and falls back
+to a standalone Python build through `uv` when the system repositories do not
+ship Python 3.11+. Windows also bootstraps `pip` with `ensurepip` when the
+interpreter lacks it. Pass
 `--no-deps` (`-NoDeps`) or set `SORA_NO_DEPS=1` to manage prerequisites
 yourself. The installer then downloads the latest
 release (falling back to `main` when no release exists). It installs SoraAgent
@@ -181,7 +186,7 @@ Telegram or any other channel. Pass `--with-bridge` or `--no-bridge` (or set
 `SORA_BRIDGE=install|skip`) to pre-answer the bridge prompt, for example:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.3/install.sh \
+curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.4/install.sh \
   | bash -s -- --mode recommended --with-bridge
 ```
 
@@ -212,28 +217,28 @@ Common options:
 
 ```bash
 # Install and start Recommended Setup (everything on)
-curl -fsSL .../v0.5.3/install.sh | bash -s -- --mode recommended
+curl -fsSL .../v0.5.4/install.sh | bash -s -- --mode recommended
 
 # Install and start Advanced Setup (optional subsystems off)
-curl -fsSL .../v0.5.3/install.sh | bash -s -- --mode advanced
+curl -fsSL .../v0.5.4/install.sh | bash -s -- --mode advanced
 
 # Install only; run `sora setup` yourself later
-curl -fsSL .../v0.5.3/install.sh | bash -s -- --no-setup
+curl -fsSL .../v0.5.4/install.sh | bash -s -- --no-setup
 
 # Do not touch system packages; fail if a prerequisite is missing
-curl -fsSL .../v0.5.3/install.sh | bash -s -- --no-deps
+curl -fsSL .../v0.5.4/install.sh | bash -s -- --no-deps
 
 # Core package only (no optional extras; no `sora` wizard)
-curl -fsSL .../v0.5.3/install.sh | SORA_EXTRAS=none bash
+curl -fsSL .../v0.5.4/install.sh | SORA_EXTRAS=none bash
 
 # Select a branch or release tag (the v prefix is optional)
-curl -fsSL .../v0.5.3/install.sh | bash -s -- --version main
+curl -fsSL .../v0.5.4/install.sh | bash -s -- --version main
 
 # Install from a local checkout
 ./install.sh --source .
 
 # Uninstall (add --purge to delete ~/.sora_agent data as well)
-curl -fsSL .../v0.5.3/install.sh | bash -s -- --uninstall
+curl -fsSL .../v0.5.4/install.sh | bash -s -- --uninstall
 ```
 
 On Windows, set options through environment variables before `irm ... | iex`
@@ -241,8 +246,8 @@ On Windows, set options through environment variables before `irm ... | iex`
 parameters:
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.3/install.ps1))) -Mode recommended
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.3/install.ps1))) -Version main -NoSetup
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.4/install.ps1))) -Mode recommended
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.4/install.ps1))) -Version main -NoSetup
 ```
 
 | Option | Environment variable | Default |

@@ -6,6 +6,24 @@ Versions before 0.2.0 were development builds: they were not tagged or published
 as GitHub releases, so the 0.1.x entries below are history rather than
 installable tags.
 
+## [0.5.4] - 2026-12-15
+
+### Fixed
+
+- The macOS/Linux one-line installer now provisions Python 3.11+ correctly on
+  distributions whose default `python3` is older than 3.11. `dnf`/`yum` selects
+  versioned AppStream packages such as `python3.12`, `apt-get` refreshes its
+  package index before probing, and `zypper` probes versioned packages. When
+  the system repositories still only ship an older Python (for example Oracle
+  Linux 9 without AppStream Python or Ubuntu 22.04), the installer falls back
+  to a managed standalone Python build through `uv` under the install root.
+- The Windows installer no longer runs `winget` when `SORA_PYTHON` is set, and
+  `Find-Python` checks the standard per-user and machine-wide Python install
+  directories after a winget install.
+- Fixed the `get-pip` bootstrap `mktemp` template so it is unique on macOS/BSD.
+- Updated the installer notes and website mirrors for the standalone Python
+  fallback.
+
 ## [0.5.3] - 2026-12-14
 
 ### Changed

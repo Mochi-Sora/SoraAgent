@@ -6,8 +6,9 @@
 # Installs SoraAgent into an isolated virtual environment, puts the `sora`,
 # `sora-gateway`, and `sora-memory` commands on your PATH, and launches the
 # Recommended or Advanced setup wizard. Missing system prerequisites (curl/wget,
-# tar, and Python 3.11+) are installed with the detected package manager first;
-# use --no-deps to skip that step. Both setup paths offer to install and
+# tar, and Python 3.11+) are installed with the detected package manager first,
+# falling back to a standalone Python build; use --no-deps to skip that step.
+# Both setup paths offer to install and
 # start the SoraDesk bridge. Use --no-setup for install-only, --with-bridge or
 # --no-bridge to pre-answer the bridge step. Run `sora update` to upgrade.
 # Requires Python 3.11 or newer.
@@ -301,7 +302,8 @@ if [ -n "$MODE" ]; then
 fi
 
 if [ -d "$INSTALL_DIR" ] && [ -n "$(ls -A "$INSTALL_DIR" 2>/dev/null || true)" ] \
-    && [ ! -f "$INSTALL_DIR/venv/pyvenv.cfg" ]; then
+    && [ ! -f "$INSTALL_DIR/venv/pyvenv.cfg" ] \
+    && [ ! -f "$INSTALL_DIR/.sora-agent-runtime" ]; then
     die "$INSTALL_DIR is not empty and does not look like a SoraAgent install"
 fi
 
@@ -342,7 +344,25 @@ run_privileged() {
     fi
 }
 
-pkg_install() {
+fetch_stdout() {
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL --max-time 20 "$1"
+    else
+        wget -q --timeout=20 -O - "$1"
+    fi
+}
+
+download() {
+    url=$1
+    dest=$2
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL --retry 2 --connect-timeout 15 "$url" -o "$dest"
+    else
+        wget -q --timeout=20 -O "$dest" "$url"
+    fi
+}
+
+pkg_refresh() {
     [ -n "$PM" ] || return 1
     case "$PM" in
         apt-get)
@@ -351,6 +371,16 @@ pkg_install() {
                     || return 1
                 APT_UPDATED=1
             fi
+            ;;
+    esac
+    return 0
+}
+
+pkg_install() {
+    [ -n "$PM" ] || return 1
+    case "$PM" in
+        apt-get)
+            pkg_refresh || return 1
             run_privileged env DEBIAN_FRONTEND=noninteractive \
                 apt-get install -y --no-install-recommends "$@"
             ;;
@@ -363,41 +393,125 @@ pkg_install() {
     esac
 }
 
+pkg_available() {
+    case "$PM" in
+        apt-get)
+            apt-cache show "$1" >/dev/null 2>&1
+            ;;
+        dnf|yum)
+            "$PM" -q list --available "$1" 2>/dev/null | awk -v pkg="$1" '
+                $1 == pkg || index($1, pkg ".") == 1 { found = 1 }
+                END { exit found ? 0 : 1 }
+            '
+            ;;
+        zypper)
+            zypper --non-interactive --quiet info "$1" >/dev/null 2>&1
+            ;;
+        *) return 1 ;;
+    esac
+}
+
 install_python_from_pm() {
     case "$PM" in
         apt-get)
-            for base in python3.13 python3.12 python3.11; do
-                if command -v apt-cache >/dev/null 2>&1 \
-                    && apt-cache show "$base" >/dev/null 2>&1; then
-                    packages="$base"
-                    if apt-cache show "${base}-venv" >/dev/null 2>&1; then
-                        packages="$packages ${base}-venv"
-                    fi
-                    if apt-cache show "${base}-pip" >/dev/null 2>&1; then
-                        packages="$packages ${base}-pip"
-                    fi
-                    pkg_install $packages && return 0
+            pkg_refresh || true
+            for base in python3.14 python3.13 python3.12 python3.11; do
+                pkg_available "$base" || continue
+                packages="$base"
+                if pkg_available "${base}-venv"; then
+                    packages="$packages ${base}-venv"
                 fi
+                if pkg_available "${base}-pip"; then
+                    packages="$packages ${base}-pip"
+                fi
+                pkg_install $packages && return 0
             done
             pkg_install python3 python3-venv python3-pip
             ;;
         dnf|yum)
-            pkg_install python3 python3-pip
+            # EL8/EL9 default python3 is 3.9 or older; install a versioned
+            # AppStream package such as python3.12 when it is available.
+            for base in python3.14 python3.13 python3.12 python3.11; do
+                pkg_available "$base" || continue
+                pkg_install "$base" && return 0
+            done
+            return 1
             ;;
         pacman)
             pkg_install python python-pip
             ;;
         zypper)
+            for base in python314 python313 python312 python311; do
+                pkg_available "$base" || continue
+                pkg_install "$base" && return 0
+            done
             pkg_install python3 python3-pip
             ;;
         apk)
             pkg_install python3 py3-pip python3-dev gcc musl-dev libffi-dev openssl-dev
             ;;
         brew)
-            brew install python@3.13 || brew install python
+            brew install python@3.14 || brew install python@3.13 || brew install python
             ;;
         *) return 1 ;;
     esac
+}
+
+# Last resort for distributions whose repositories do not ship Python 3.11+
+# (for example Ubuntu 22.04 or older). uv downloads a self-contained CPython
+# build and keeps it under the install root so uninstall removes it too.
+install_python_standalone() {
+    if [ -n "$PYTHON_BIN" ]; then
+        return 0
+    fi
+    command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1 || return 1
+    [ -n "${INSTALL_DIR:-}" ] || return 1
+
+    uv_dir="$INSTALL_DIR/uv"
+    standalone_dir="$INSTALL_DIR/python"
+    uv_bin="$uv_dir/uv"
+    mkdir -p "$uv_dir" "$standalone_dir" || return 1
+    : > "$INSTALL_DIR/.sora-agent-runtime" || return 1
+
+    uv_installer="$(mktemp "${TMPDIR:-/tmp}/sora-agent-uv.XXXXXX")" || return 1
+    uv_log="$(mktemp "${TMPDIR:-/tmp}/sora-agent-uv-log.XXXXXX")" || {
+        rm -f "$uv_installer"
+        return 1
+    }
+
+    if [ ! -x "$uv_bin" ]; then
+        if ! download "https://astral.sh/uv/install.sh" "$uv_installer"; then
+            rm -f "$uv_installer" "$uv_log"
+            return 1
+        fi
+        if ! UV_UNMANAGED_INSTALL="$uv_dir" sh "$uv_installer" >"$uv_log" 2>&1; then
+            cat "$uv_log" >&2
+            rm -f "$uv_installer" "$uv_log"
+            return 1
+        fi
+    fi
+    rm -f "$uv_installer"
+    if [ ! -x "$uv_bin" ]; then
+        warn "uv was not installed at $uv_bin"
+        rm -f "$uv_log"
+        return 1
+    fi
+
+    if ! UV_PYTHON_INSTALL_DIR="$standalone_dir" "$uv_bin" python install 3.12 \
+        >"$uv_log" 2>&1; then
+        cat "$uv_log" >&2
+        rm -f "$uv_log"
+        return 1
+    fi
+    rm -f "$uv_log"
+
+    candidate="$(UV_PYTHON_INSTALL_DIR="$standalone_dir" UV_PYTHON_PREFERENCE=only-managed \
+        "$uv_bin" python find 3.12 2>/dev/null || true)"
+    [ -n "$candidate" ] || return 1
+    [ -x "$candidate" ] || return 1
+    "$candidate" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null || return 1
+    PYTHON_BIN=$candidate
+    return 0
 }
 
 ensure_system_dependencies() {
@@ -415,24 +529,39 @@ ensure_system_dependencies() {
     fi
     [ -n "$missing" ] || return 0
 
-    if ! detect_pkg_manager; then
+    if detect_pkg_manager; then
+        info "Missing prerequisites:$missing; installing with $PM..."
+        case " $missing " in
+            *" curl "*) pkg_install curl ca-certificates || warn "could not install curl" ;;
+        esac
+        case " $missing " in
+            *" tar "*) pkg_install tar || warn "could not install tar" ;;
+        esac
+        case " $missing " in
+            *" python "*)
+                if ! install_python_from_pm; then
+                    warn "could not install Python 3.11+ with $PM"
+                fi
+                ;;
+        esac
+        hash -r 2>/dev/null || true
+    else
         warn "missing prerequisites:$missing (no supported package manager was found)"
-        return 0
     fi
 
-    info "Missing prerequisites:$missing; installing with $PM..."
-    case " $missing " in
-        *" curl "*) pkg_install curl ca-certificates || warn "could not install curl" ;;
-    esac
-    case " $missing " in
-        *" tar "*) pkg_install tar || warn "could not install tar" ;;
-    esac
     case " $missing " in
         *" python "*)
-            if ! install_python_from_pm; then
-                warn "could not install Python 3.11+ with $PM"
-            elif ! find_python_command >/dev/null 2>&1; then
-                warn "$PM did not provide Python 3.11+"
+            if [ -z "$PYTHON_BIN" ] && ! find_python_command >/dev/null 2>&1; then
+                if [ -n "$PM" ]; then
+                    warn "could not find Python 3.11+ from $PM; trying a standalone Python build"
+                else
+                    warn "could not find Python 3.11+; trying a standalone Python build"
+                fi
+                if install_python_standalone; then
+                    info "Installed Python at $PYTHON_BIN"
+                else
+                    warn "could not install a standalone Python 3.11+ build"
+                fi
             fi
             ;;
     esac
@@ -470,25 +599,7 @@ find_python() {
         fi
     done
 
-    die "Python 3.11 or newer is required, but it was not found. The installer tried your system package manager. On Ubuntu 22.04 or older, use deadsnakes or pyenv; on macOS, use Homebrew. Alternatively, set SORA_PYTHON and re-run this installer."
-}
-
-fetch_stdout() {
-    if command -v curl >/dev/null 2>&1; then
-        curl -fsSL --max-time 20 "$1"
-    else
-        wget -q --timeout=20 -O - "$1"
-    fi
-}
-
-download() {
-    url=$1
-    dest=$2
-    if command -v curl >/dev/null 2>&1; then
-        curl -fsSL --retry 2 --connect-timeout 15 "$url" -o "$dest"
-    else
-        wget -q --timeout=20 -O "$dest" "$url"
-    fi
+    die "Python 3.11 or newer is required, but it was not found. The installer tried your system package manager and a standalone Python build. On Ubuntu 22.04 or older, use deadsnakes or pyenv; on macOS, use Homebrew. Alternatively, install Python and set SORA_PYTHON, then re-run this installer."
 }
 
 latest_tag() {
@@ -595,7 +706,7 @@ if [ ! -x "$VENV_PY" ]; then
             rm -rf "$VENV_DIR"
             die "could not create a virtual environment (install python3-venv for your Python version)"
         fi
-        GET_PIP="$(mktemp "${TMPDIR:-/tmp}/sora-agent-get-pip.XXXXXX.py")"
+        GET_PIP="$(mktemp "${TMPDIR:-/tmp}/sora-agent-get-pip.XXXXXX")"
         if ! download "https://bootstrap.pypa.io/get-pip.py" "$GET_PIP"; then
             die "could not download the pip bootstrap script"
         fi

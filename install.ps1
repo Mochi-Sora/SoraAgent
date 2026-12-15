@@ -263,6 +263,20 @@ Examples:
         if (Get-Command python3 -ErrorAction SilentlyContinue) {
             $commands += @{ File = (Get-Command python3).Source; Args = @() }
         }
+        $pythonRoots = @()
+        if ($env:LOCALAPPDATA) {
+            $pythonRoots += Join-Path $env:LOCALAPPDATA "Programs\Python"
+        }
+        if ($env:ProgramFiles) {
+            $pythonRoots += $env:ProgramFiles
+        }
+        foreach ($pythonRoot in $pythonRoots) {
+            if (-not (Test-Path $pythonRoot)) { continue }
+            foreach ($version in @("Python314", "Python313", "Python312", "Python311")) {
+                $exe = Join-Path $pythonRoot "$version\python.exe"
+                if (Test-Path $exe) { $commands += @{ File = $exe; Args = @() } }
+            }
+        }
 
         foreach ($candidate in $commands) {
             $check = @($candidate.Args) + @("-c", "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)")
@@ -284,6 +298,7 @@ Examples:
 
     function Install-Dependencies {
         if (-not $InstallDeps) { return }
+        if ($env:SORA_PYTHON) { return }
         if (Test-PythonAvailable) { return }
 
         $winget = Get-Command winget -ErrorAction SilentlyContinue
