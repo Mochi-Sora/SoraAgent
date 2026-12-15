@@ -10,7 +10,7 @@
   <a href="https://github.com/Mochi-Sora/SoraAgent/releases"><img src="https://img.shields.io/badge/version-0.5.4-1f6feb" alt="Version 0.5.4"></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.11%2B-3776ab" alt="Python 3.11+"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-2ea44f" alt="AGPL-3.0-only"></a>
-  <a href="https://github.com/Mochi-Sora/SoraAgent-Benchmarks"><img src="https://img.shields.io/badge/live%20benchmark%20%C2%B7%200.4.0-86.3%2F100-6f42c1" alt="Live benchmark 86.3/100 on SoraAgent 0.4.0"></a>
+  <a href="https://github.com/Mochi-Sora/SoraAgent-Benchmarks"><img src="https://img.shields.io/badge/live%20benchmark%20%C2%B7%200.5.4-90.6%2F100-6f42c1" alt="Live benchmark 90.6/100 on SoraAgent 0.5.4"></a>
 </p>
 
 <p align="center">
@@ -23,7 +23,7 @@
 
 **SoraAgent is a model-agnostic Python agent runtime for people who want to understand, audit, and own the loop.** You bring a chat model; SoraAgent gives it tools, files, chat channels, persistent identity and memory, a calendar, a per-session state document, and a native desktop client — with approval and quality gates around consequential work. It runs on your machine or your server.
 
-> **Benchmark status:** the public live scoreboard's latest run is **86.3/100 on SoraAgent 0.4.0**. The harness is now **v0.12.0** (14 capability suites + 1 conformance suite, 18 gates); a fresh live pass on SoraAgent 0.5.4 is pending.
+> **Benchmark status:** the public live scoreboard's latest run is **90.6/100 on SoraAgent 0.5.4** (15 suites, 116 runs, 18/18 gates passed). The harness is now **v0.12.1** (14 capability suites + 1 conformance suite, 18 gates, 54/54 conformance checks).
 
 ## At a glance
 
