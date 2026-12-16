@@ -179,7 +179,7 @@ release (falling back to `main` when no release exists). It installs SoraAgent
 into an isolated virtual environment, adds the command directory to your PATH,
 verifies all console scripts, and then launches the setup wizard directly. Both
 **Recommended Setup** and **Advanced Setup** include a **SoraDesk bridge** step:
-it can install the matching `sora-desktop` bridge (0.3.0) into the same
+it can install the matching `sora-desktop` bridge (0.3.1) into the same
 environment, create a `sora-desktop` command in `~/.local/bin`, and start it. The
 channel step is separate from the bridge step, so SoraDesk can be used alongside
 Telegram or any other channel. Pass `--with-bridge` or `--no-bridge` (or set

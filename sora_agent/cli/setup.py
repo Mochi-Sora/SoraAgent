@@ -214,7 +214,7 @@ def _advanced_start(existing: Settings | None) -> Settings:
 
 
 # The bridge released alongside this agent. Keep this in step with SoraDesk.
-SORADESK_BRIDGE_VERSION = "0.3.0"
+SORADESK_BRIDGE_VERSION = "0.3.1"
 _SORADESK_GIT = (
     "git+https://github.com/Mochi-Sora/SoraDesk@v{version}#subdirectory=bridge"
 )
