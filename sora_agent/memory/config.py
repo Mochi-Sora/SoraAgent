@@ -42,6 +42,8 @@ class MemoryConfig:
     root: Path = field(default_factory=lambda: Path.home() / ".sora_agent")
     enabled: bool = True
     daily_only: bool = False
+    sidecar: bool = True
+    backup: bool = True
     user_id: str = "sora"
 
     recall_top_k: int = 8
@@ -93,6 +95,9 @@ class MemoryConfig:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "root", Path(self.root).expanduser())
+        if not self.sidecar:
+            object.__setattr__(self, "daily_only", True)
+            object.__setattr__(self, "auto_download", False)
         object.__setattr__(
             self,
             "sidecar_binary",
@@ -250,6 +255,7 @@ class MemoryConfig:
         )
 
         sidecar = _pick_bool(raw, "sidecar", True)
+        backup = _pick_bool(raw, "backup", True)
         auto_download = _pick_bool(raw, "auto_download", True) and sidecar
         dream = _pick_bool(raw, "dream", True)
         wake = _pick_bool(raw, "wake", True)
@@ -278,6 +284,9 @@ class MemoryConfig:
             enabled=_env_bool(
                 "SORA_MEMORY", _pick_bool(raw, "enabled", True)
             ),
+            daily_only=not sidecar,
+            sidecar=sidecar,
+            backup=_env_bool("SORA_MEMORY_BACKUP", backup),
             user_id=os.getenv("SORA_MEMORY_USER_ID", "sora"),
             recall_top_k=_env_int(
                 "SORA_MEMORY_RECALL_TOP_K",

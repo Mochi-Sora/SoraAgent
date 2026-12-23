@@ -8,6 +8,7 @@ import sys
 from typing import IO, Any
 
 from ..envelope import encode_frame
+from ..errors import CLOSE_TOO_LARGE
 from ..server import ProtocolServer, Session
 
 
@@ -47,8 +48,15 @@ async def serve_stdio(
                 break
             if not line.strip():
                 continue
-            frames = await server.process(session, line)
+            payload = line.rstrip("\r\n")
+            limit = session.limits.max_frame_bytes
+            if limit > 0 and len(payload.encode("utf-8")) > limit:
+                session.close_code = CLOSE_TOO_LARGE
+                break
+            frames = await server.process(session, payload)
             await send_frames(frames)
+            if session.close_code is not None:
+                break
     finally:
         pump_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):

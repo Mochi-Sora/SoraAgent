@@ -133,7 +133,7 @@ PROVIDERS: tuple[ProviderInfo, ...] = (
     ProviderInfo(
         id="custom",
         label="Custom OpenAI-compatible",
-        key_env="OPENAI_API_KEY",
+        key_env="SORA_CUSTOM_API_KEY",
         model_env="SORA_CUSTOM_MODEL",
         base_env="SORA_BASE_URL",
         default_model="",
@@ -148,7 +148,14 @@ _ALIASES = {
     "azure": "openai",
     "dashscope": "qwen",
     "ds": "deepseek",
+    "openai-compatible": "custom",
 }
+
+
+def is_provider_kind(kind: str) -> bool:
+    """Return whether *kind* names a supported provider (or alias/mock)."""
+    folded = str(kind or "").strip().lower()
+    return folded in {"mock", "demo"} or folded in _BY_ID or folded in _ALIASES
 
 
 def provider_info(kind: str) -> ProviderInfo | None:
@@ -179,7 +186,7 @@ def default_base_url(kind: str) -> str | None:
 
 def key_env(kind: str) -> str:
     info = provider_info(kind)
-    return info.key_env if info is not None else "OPENAI_API_KEY"
+    return info.key_env if info is not None else ""
 
 
 def model_env(kind: str) -> str:

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import importlib.util
 import os
 import sys
@@ -13,7 +12,6 @@ from ..documents import default_registry
 from ..model_catalog import format_tokens, provider_info
 from ..runtime_setup import (
     approval_mode,
-    build_memory,
     build_registry,
     feature_enabled,
     files_enabled,
@@ -27,6 +25,34 @@ from ..runtime_setup import (
 from ..settings import Settings, config_path, secrets_path
 from ..toolpack.config import ToolPackConfig
 from . import ui
+
+_CHANNEL_CREDENTIAL_KEYS: dict[str, tuple[str, ...]] = {
+    "discord": ("SORA_DISCORD_TOKEN",),
+    "slack": ("SORA_SLACK_BOT_TOKEN", "SORA_SLACK_APP_TOKEN"),
+    "whatsapp": (
+        "SORA_WHATSAPP_PHONE_NUMBER_ID",
+        "SORA_WHATSAPP_ACCESS_TOKEN",
+        "SORA_WHATSAPP_VERIFY_TOKEN",
+        "SORA_WHATSAPP_APP_SECRET",
+    ),
+    "teams": ("SORA_TEAMS_APP_ID", "SORA_TEAMS_APP_PASSWORD"),
+    "signal": ("SORA_SIGNAL_HTTP_URL", "SORA_SIGNAL_ACCOUNT"),
+    "googlechat": (
+        "SORA_GOOGLE_CHAT_WEBHOOK_URL",
+        "SORA_GOOGLE_CHAT_AUDIENCE",
+    ),
+    "matrix": ("SORA_MATRIX_HOMESERVER", "SORA_MATRIX_ACCESS_TOKEN"),
+    "feishu": (
+        "SORA_FEISHU_APP_ID",
+        "SORA_FEISHU_APP_SECRET",
+        "SORA_FEISHU_VERIFICATION_TOKEN",
+    ),
+    "imessage": (
+        "SORA_IMESSAGE_SERVER_URL",
+        "SORA_IMESSAGE_PASSWORD",
+        "SORA_IMESSAGE_WEBHOOK_SECRET",
+    ),
+}
 
 
 def run_doctor(settings: Settings | None, secrets: dict[str, str]) -> int:
@@ -95,33 +121,7 @@ def run_doctor(settings: Settings | None, secrets: dict[str, str]) -> int:
         "feishu": "Feishu / Lark",
         "imessage": "iMessage",
     }
-    channel_keys = {
-        "discord": ("SORA_DISCORD_TOKEN",),
-        "slack": ("SORA_SLACK_BOT_TOKEN", "SORA_SLACK_APP_TOKEN"),
-        "whatsapp": (
-            "SORA_WHATSAPP_PHONE_NUMBER_ID",
-            "SORA_WHATSAPP_ACCESS_TOKEN",
-            "SORA_WHATSAPP_VERIFY_TOKEN",
-            "SORA_WHATSAPP_APP_SECRET",
-        ),
-        "teams": ("SORA_TEAMS_APP_ID", "SORA_TEAMS_APP_PASSWORD"),
-        "signal": ("SORA_SIGNAL_HTTP_URL", "SORA_SIGNAL_ACCOUNT"),
-        "googlechat": (
-            "SORA_GOOGLE_CHAT_WEBHOOK_URL",
-            "SORA_GOOGLE_CHAT_AUDIENCE",
-        ),
-        "matrix": ("SORA_MATRIX_HOMESERVER", "SORA_MATRIX_ACCESS_TOKEN"),
-        "feishu": (
-            "SORA_FEISHU_APP_ID",
-            "SORA_FEISHU_APP_SECRET",
-            "SORA_FEISHU_VERIFICATION_TOKEN",
-        ),
-        "imessage": (
-            "SORA_IMESSAGE_SERVER_URL",
-            "SORA_IMESSAGE_PASSWORD",
-            "SORA_IMESSAGE_WEBHOOK_SECRET",
-        ),
-    }
+    channel_keys = _CHANNEL_CREDENTIAL_KEYS
     channel_rows = [
         ("Kind", channel_names.get(channel_kind, channel_kind)),
         (
@@ -296,28 +296,22 @@ def _memory_status(settings: Settings, secrets: dict[str, str]) -> str:
     if env_memory and env_memory not in {"1", "true", "yes", "on"}:
         return "Off (SORA_MEMORY=0)"
     try:
-        memory = build_memory(
-            settings, None, secrets, auto_dream=False
+        from ..memory.config import MemoryConfig
+
+        root = os.getenv("SORA_MEMORY_ROOT", "").strip() or settings.paths.memory_root
+        config = MemoryConfig.from_settings(
+            settings.features.memory.__dict__,
+            root=root,
         )
     except Exception as exc:  # noqa: BLE001 - doctor must still render
         return f"Unavailable ({type(exc).__name__})"
-    if memory is None:
-        return "Off"
-    try:
-        status = memory.availability(probe=True)
-    except Exception:  # noqa: BLE001 - a probe failure is the result
-        return "Unavailable (probe failed)"
-    finally:
-        with contextlib.suppress(Exception):
-            memory.close()
-    mode = str(status.get("mode", ""))
-    if mode == "daily_only":
+    if not config.enabled or config.daily_only:
         return "Daily-only (long-term off)"
-    if mode == "daily_only_fallback":
-        return "Daily-only fallback (long-term unavailable)"
-    if mode == "long_term" and status.get("embedder") is False:
-        return "Long-term (lexical; sidecar has no embedder)"
-    return "Long-term (available)" if status.get("longterm_available") else "Unavailable"
+    if config.sidecar_path.exists():
+        return "Long-term (configured; not probed)"
+    if config.auto_download:
+        return "Long-term (sidecar not downloaded; auto-download enabled)"
+    return "Unavailable (sidecar not downloaded)"
 
 
 def _warnings(
@@ -329,21 +323,44 @@ def _warnings(
     kind = provider_kind(settings)
     if kind not in {"mock", "demo"}:
         info = provider_info(kind)
-        if (
-            info is not None
+        if info is None:
+            problems.append(f"Provider kind {kind!r} is not supported.")
+        elif (
+            info.key_env
             and not os.getenv(info.key_env, "").strip()
             and not secrets.get(info.key_env, "").strip()
         ):
             problems.append(f"{info.key_env} is not configured.")
-    if (
-        not os.getenv("SORA_TELEGRAM_TOKEN", "").strip()
-        and not secrets.get("SORA_TELEGRAM_TOKEN", "").strip()
-    ):
-        problems.append("Telegram bot token is not configured.")
-    if not settings.channel.allow_from:
-        problems.append(
-            "Telegram allow list is empty; the gateway will ignore everyone."
-        )
+    channel_kind = str(settings.channel.kind or "telegram").strip().lower()
+    if channel_kind == "telegram":
+        if (
+            not os.getenv("SORA_TELEGRAM_TOKEN", "").strip()
+            and not secrets.get("SORA_TELEGRAM_TOKEN", "").strip()
+        ):
+            problems.append("Telegram bot token is not configured.")
+    elif channel_kind != "desktop":
+        keys = _CHANNEL_CREDENTIAL_KEYS.get(channel_kind, ())
+        missing = [
+            key
+            for key in keys
+            if not os.getenv(key, "").strip()
+            and not secrets.get(key, "").strip()
+        ]
+        if missing:
+            problems.append(
+                f"{channel_kind} credentials are not configured: "
+                + ", ".join(missing)
+                + "."
+            )
+    if channel_kind != "desktop" and not settings.channel.allow_from:
+        if channel_kind == "telegram":
+            problems.append(
+                "Telegram allow list is empty; the gateway will ignore everyone."
+            )
+        else:
+            problems.append(
+                f"{channel_kind} allow list is empty; the gateway will ignore everyone."
+            )
     web = resolve_web_search(settings, secrets)
     provider = web.resolved_provider()
     if feature_enabled(settings, "tools", "SORA_TOOLPACK"):

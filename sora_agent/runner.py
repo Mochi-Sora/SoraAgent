@@ -8,6 +8,7 @@ stops the run, or the step budget is exhausted.
 
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
 import random
@@ -296,9 +297,11 @@ class Runner:
                         stopped = "cancelled"
                         break
                     tool_started = time.monotonic()
-                    outcomes.append(
-                        (self._safe_execute(call), time.monotonic() - tool_started)
-                    )
+                    result = self._safe_execute(call)
+                    outcomes.append((result, time.monotonic() - tool_started))
+                    if result.stopped:
+                        stopped = result.stop_reason or "stopped"
+                        break
             for result, tool_duration in outcomes:
                 metrics.tool_calls += 1
                 metrics.tool_duration += tool_duration
@@ -426,7 +429,8 @@ class Runner:
             pending = {}
             for index, call in enumerate(calls):
                 started[index] = time.monotonic()
-                pending[pool.submit(self._safe_execute, call)] = index
+                context = contextvars.copy_context()
+                pending[pool.submit(context.run, self._safe_execute, call)] = index
             for future in as_completed(pending):
                 index = pending[future]
                 results[index] = future.result()

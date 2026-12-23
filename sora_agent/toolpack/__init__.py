@@ -96,4 +96,6 @@ def register_core_tools(
                 max_per_day=max_per_day,
             )
         )
+    for tool in added:
+        tool.hidden = True
     return added

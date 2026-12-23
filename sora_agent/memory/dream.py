@@ -96,7 +96,8 @@ class DreamRunner:
         }
         self.report = report
         with self._lock():
-            if not dry_run and config.db_path.exists():
+            backup_enabled = bool(getattr(config, "backup", True))
+            if not dry_run and backup_enabled and config.db_path.exists():
                 try:
                     manifest = self.backup.snapshot_active()
                     report["actions"].append(
@@ -141,7 +142,7 @@ class DreamRunner:
                     dry_run,
                     skip=expired,
                 )
-            if not dry_run and config.db_path.exists():
+            if not dry_run and backup_enabled and config.db_path.exists():
                 try:
                     manifest = self.backup.snapshot_active()
                     report["actions"].append(
@@ -193,7 +194,7 @@ class DreamRunner:
                         }
                     )
                     continue
-                if not dry_run:
+                if not dry_run and bool(getattr(self.config, "backup", True)):
                     try:
                         self._backup_day(store, agent_id, day)
                     except Exception as exc:  # noqa: BLE001

@@ -146,6 +146,86 @@ def test_approval_prompt_keeps_the_forum_topic():
     assert prompt.metadata["message_thread_id"] == 9
 
 
+def test_approval_prompt_preserves_teams_service_url():
+    async def scenario():
+        bus = MessageBus()
+        broker = ApprovalBroker(bus, timeout=5.0)
+        broker.bind(asyncio.get_running_loop())
+        gate = broker.gate(
+            _inbound(
+                "cancel it",
+                channel="teams",
+                chat_id="c1",
+                metadata={
+                    "message_id": "a1",
+                    "service_url": "https://smba.example",
+                    "conversation_id": "c1",
+                    "kind": "message",
+                },
+            )
+        )
+        worker = threading.Thread(
+            target=lambda: gate.request("cancel_order", "PO-1")
+        )
+        worker.start()
+        prompt = await asyncio.wait_for(bus.next_outbound(), 2)
+        broker.consume(
+            _inbound(
+                "approve",
+                channel="teams",
+                chat_id="c1",
+                metadata={"approval_id": prompt.metadata["approval_id"]},
+            )
+        )
+        await _join(worker)
+        return prompt
+
+    prompt = asyncio.run(scenario())
+    assert prompt.metadata["service_url"] == "https://smba.example"
+    assert prompt.metadata["conversation_id"] == "c1"
+    assert prompt.metadata["kind"] == "approval"
+    assert prompt.metadata["action"] == "cancel_order"
+    assert prompt.metadata["approval_id"]
+
+
+@pytest.mark.parametrize(
+    ("channel", "chat_id", "key", "value"),
+    [
+        ("slack", "C1", "thread_ts", "1.0"),
+        ("googlechat", "spaces/S", "thread_name", "spaces/S/threads/T"),
+        ("matrix", "!room:example", "thread_root", "$root"),
+    ],
+)
+def test_approval_prompt_preserves_thread_routing_metadata(
+    channel, chat_id, key, value
+):
+    async def scenario():
+        bus = MessageBus()
+        broker = ApprovalBroker(bus, timeout=5.0)
+        broker.bind(asyncio.get_running_loop())
+        gate = broker.gate(
+            _inbound(
+                "cancel it",
+                channel=channel,
+                chat_id=chat_id,
+                metadata={"message_id": "m1", key: value},
+            )
+        )
+        worker = threading.Thread(
+            target=lambda: gate.request("cancel_order", "PO-1")
+        )
+        worker.start()
+        prompt = await asyncio.wait_for(bus.next_outbound(), 2)
+        broker.cancel_all()
+        await _join(worker)
+        return prompt
+
+    prompt = asyncio.run(scenario())
+    assert prompt.metadata[key] == value
+    assert prompt.metadata["kind"] == "approval"
+    assert prompt.metadata["approval_id"]
+
+
 def test_callback_from_a_topic_without_a_session_key_still_resolves():
     async def scenario():
         bus = MessageBus()

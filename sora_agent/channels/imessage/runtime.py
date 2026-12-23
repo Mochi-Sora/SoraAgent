@@ -132,6 +132,7 @@ class IMessageChannel(BaseChannel):
         if self._dedupe.seen(message.metadata.get("message_id")):
             self.log.debug("ignored duplicate imessage message")
             return
+        self._prepare_attachments(message)
         loop = self._loop
         if loop is None or loop.is_closed():
             return
@@ -142,6 +143,32 @@ class IMessageChannel(BaseChannel):
             future.result(timeout=10)
         except Exception:  # one bad message must not stop the webhook
             self.log.exception("failed to publish imessage message")
+
+    def _prepare_attachments(self, message: InboundMessage) -> None:
+        if not self.config.download_attachments:
+            return
+        message.attachments = self.limit_attachments(message.attachments)
+        for attachment in message.attachments:
+            if attachment.data is not None or attachment.error:
+                continue
+            if not attachment.file_id:
+                attachment.error = "attachment has no guid"
+                continue
+            if attachment.size and attachment.size > self.config.max_attachment_bytes:
+                attachment.error = (
+                    f"attachment is above the "
+                    f"{self.config.max_attachment_bytes} byte limit"
+                )
+                continue
+            try:
+                attachment.data = self.transport.download_attachment(
+                    attachment.file_id,
+                    self.config.max_attachment_bytes,
+                )
+                attachment.size = len(attachment.data)
+            except Exception as exc:  # noqa: BLE001 - report on the attachment
+                attachment.error = f"download failed: {exc}"
+        self.enforce_attachment_totals(message)
 
 
 def parse_event(payload: Any) -> InboundMessage | None:

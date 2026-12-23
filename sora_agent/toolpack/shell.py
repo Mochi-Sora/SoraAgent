@@ -12,6 +12,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal
 
+from ..session_context import current_session_key
 from ..tools import Tool, ToolRegistry
 
 log = logging.getLogger(__name__)
@@ -30,6 +31,7 @@ class _Process:
     command: str
     cwd: str
     started: float
+    owner: str = ""
     stdout: list = field(default_factory=list)
     stderr: list = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
@@ -143,7 +145,14 @@ class ProcessRegistry:
         self._items: dict[str, _Process] = {}
         self._lock = threading.Lock()
 
-    def add(self, process: subprocess.Popen, command: str, cwd: str) -> _Process:
+    def add(
+        self,
+        process: subprocess.Popen,
+        command: str,
+        cwd: str,
+        *,
+        owner: str = "",
+    ) -> _Process:
         session_id = "proc_" + uuid.uuid4().hex[:10]
         record = _Process(
             session_id=session_id,
@@ -151,6 +160,7 @@ class ProcessRegistry:
             command=command,
             cwd=cwd,
             started=time.monotonic(),
+            owner=owner,
             max_output=self.max_output,
         )
         record.start_readers()
@@ -158,13 +168,21 @@ class ProcessRegistry:
             self._items[session_id] = record
         return record
 
-    def get(self, session_id: str) -> _Process | None:
+    def get(self, session_id: str, *, owner: str | None = None) -> _Process | None:
         with self._lock:
-            return self._items.get(str(session_id or ""))
+            record = self._items.get(str(session_id or ""))
+        if record is None:
+            return None
+        if owner is not None and record.owner != owner:
+            return None
+        return record
 
-    def all(self) -> list[_Process]:
+    def all(self, *, owner: str | None = None) -> list[_Process]:
         with self._lock:
-            return list(self._items.values())
+            items = list(self._items.values())
+        if owner is not None:
+            items = [item for item in items if item.owner == owner]
+        return items
 
     def prune(self, keep: int = 32) -> None:
         with self._lock:
@@ -333,7 +351,9 @@ def register_shell_tools(registry: ToolRegistry, config: Any) -> list[Tool]:
         except OSError as exc:
             return f"error: could not start command: {exc}"
         if background:
-            record = processes.add(process, str(command), directory)
+            record = processes.add(
+                process, str(command), directory, owner=current_session_key()
+            )
             processes.prune()
             return (
                 "started background process\n"
@@ -366,8 +386,11 @@ def register_shell_tools(registry: ToolRegistry, config: Any) -> list[Tool]:
         timeout: Annotated[float, "Wait timeout in seconds"] = 30.0,
     ) -> str:
         mode = str(action).strip().lower()
+        owner = current_session_key()
         if mode == "list":
-            items = sorted(processes.all(), key=lambda item: item.started, reverse=True)
+            items = sorted(
+                processes.all(owner=owner), key=lambda item: item.started, reverse=True
+            )
             if not items:
                 return "no background processes"
             lines = []
@@ -376,7 +399,7 @@ def register_shell_tools(registry: ToolRegistry, config: Any) -> list[Tool]:
                     f"{item.session_id} | {item.status()} | pid={item.process.pid} | {item.command[:120]} | {item.cwd}"
                 )
             return "\n".join(lines)
-        record = processes.get(session_id)
+        record = processes.get(session_id, owner=owner)
         if record is None:
             return f"error: unknown session_id: {session_id}"
         if mode == "poll":

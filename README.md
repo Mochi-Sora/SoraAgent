@@ -7,7 +7,7 @@
 <p align="center"><strong>The self-hosted agent runtime that stays small, explicit, and yours.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/Mochi-Sora/SoraAgent/releases"><img src="https://img.shields.io/badge/version-0.5.4-1f6feb" alt="Version 0.5.4"></a>
+  <a href="https://github.com/Mochi-Sora/SoraAgent/releases"><img src="https://img.shields.io/badge/version-0.5.5-1f6feb" alt="Version 0.5.5"></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.11%2B-3776ab" alt="Python 3.11+"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-2ea44f" alt="AGPL-3.0-only"></a>
   <a href="https://github.com/Mochi-Sora/SoraAgent-Benchmarks"><img src="https://img.shields.io/badge/live%20benchmark%20%C2%B7%200.5.4-90.6%2F100-6f42c1" alt="Live benchmark 90.6/100 on SoraAgent 0.5.4"></a>
@@ -156,23 +156,24 @@ No model key yet? Choose the offline mock provider in setup and try the full loo
 **macOS / Linux**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.4/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.5/install.sh | bash
 ```
 
 **Windows (PowerShell)**
 
 ```powershell
-irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.4/install.ps1 | iex
+irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.5/install.ps1 | iex
 ```
 
-Windows PowerShell 5.1 or newer; installs per-user. Both one-line installers
-check for `curl`/`wget`, `tar`, and Python **3.11+**, and install anything missing
-with the system package manager before installing SoraAgent: apt, dnf/yum,
-pacman, zypper, apk, brew on macOS/Linux, and winget on Windows. On macOS/Linux
-the installer installs versioned Python packages when available and falls back
-to a standalone Python build through `uv` when the system repositories do not
-ship Python 3.11+. Windows also bootstraps `pip` with `ensurepip` when the
-interpreter lacks it. Pass
+Windows PowerShell 5.1 or newer; installs per-user. The macOS/Linux installer
+checks for `curl`/`wget`, `tar`, and Python **3.11+**, and installs anything
+missing with the system package manager: apt, dnf/yum, pacman, zypper, apk, or
+brew. The Windows installer checks for Python **3.11+** and uses winget when it
+is missing. On macOS/Linux the installer installs versioned Python packages when
+available (including matching pip/venv packages) and falls back to a standalone
+Python build through `uv` when the system repositories do not ship Python 3.11+;
+re-runs reuse that managed runtime. Windows also bootstraps `pip` with
+`ensurepip` when the interpreter lacks it. Pass
 `--no-deps` (`-NoDeps`) or set `SORA_NO_DEPS=1` to manage prerequisites
 yourself. The installer then downloads the latest
 release (falling back to `main` when no release exists). It installs SoraAgent
@@ -180,13 +181,13 @@ into an isolated virtual environment, adds the command directory to your PATH,
 verifies all console scripts, and then launches the setup wizard directly. Both
 **Recommended Setup** and **Advanced Setup** include a **SoraDesk bridge** step:
 it can install the matching `sora-desktop` bridge (0.3.1) into the same
-environment, create a `sora-desktop` command in `~/.local/bin`, and start it. The
-channel step is separate from the bridge step, so SoraDesk can be used alongside
-Telegram or any other channel. Pass `--with-bridge` or `--no-bridge` (or set
+environment, create a `sora-desktop` command in the installer's command
+directory, and start it. The channel step is separate from the bridge step, so
+SoraDesk can be used alongside Telegram or any other channel. Pass `--with-bridge` or `--no-bridge` (or set
 `SORA_BRIDGE=install|skip`) to pre-answer the bridge prompt, for example:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.4/install.sh \
+curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.5/install.sh \
   | bash -s -- --mode recommended --with-bridge
 ```
 
@@ -209,7 +210,8 @@ touched. Re-running the installer also works and is still required if the CLI
 extra was not installed.
 
 Uninstall removes only files the installer created: command wrappers must carry
-its marker, and the install root must contain `venv/pyvenv.cfg`. Drive roots,
+its marker, and the install root must contain `venv/pyvenv.cfg` or the
+`.sora-agent-runtime` marker for a managed standalone-Python install. Drive roots,
 `$HOME`, ancestors of `$HOME`, and unrelated non-empty directories are refused.
 Use `--purge` to remove `~/.sora_agent` data as well.
 
@@ -217,28 +219,28 @@ Common options:
 
 ```bash
 # Install and start Recommended Setup (everything on)
-curl -fsSL .../v0.5.4/install.sh | bash -s -- --mode recommended
+curl -fsSL .../v0.5.5/install.sh | bash -s -- --mode recommended
 
 # Install and start Advanced Setup (optional subsystems off)
-curl -fsSL .../v0.5.4/install.sh | bash -s -- --mode advanced
+curl -fsSL .../v0.5.5/install.sh | bash -s -- --mode advanced
 
 # Install only; run `sora setup` yourself later
-curl -fsSL .../v0.5.4/install.sh | bash -s -- --no-setup
+curl -fsSL .../v0.5.5/install.sh | bash -s -- --no-setup
 
 # Do not touch system packages; fail if a prerequisite is missing
-curl -fsSL .../v0.5.4/install.sh | bash -s -- --no-deps
+curl -fsSL .../v0.5.5/install.sh | bash -s -- --no-deps
 
 # Core package only (no optional extras; no `sora` wizard)
-curl -fsSL .../v0.5.4/install.sh | SORA_EXTRAS=none bash
+curl -fsSL .../v0.5.5/install.sh | SORA_EXTRAS=none bash
 
 # Select a branch or release tag (the v prefix is optional)
-curl -fsSL .../v0.5.4/install.sh | bash -s -- --version main
+curl -fsSL .../v0.5.5/install.sh | bash -s -- --version main
 
 # Install from a local checkout
 ./install.sh --source .
 
 # Uninstall (add --purge to delete ~/.sora_agent data as well)
-curl -fsSL .../v0.5.4/install.sh | bash -s -- --uninstall
+curl -fsSL .../v0.5.5/install.sh | bash -s -- --uninstall
 ```
 
 On Windows, set options through environment variables before `irm ... | iex`
@@ -246,8 +248,8 @@ On Windows, set options through environment variables before `irm ... | iex`
 parameters:
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.4/install.ps1))) -Mode recommended
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.4/install.ps1))) -Version main -NoSetup
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.5/install.ps1))) -Mode recommended
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.5/install.ps1))) -Version main -NoSetup
 ```
 
 | Option | Environment variable | Default |
@@ -492,7 +494,7 @@ provider = default_provider("openai")   # also: azure, deepseek, qwen, mock
 | `openai` / `azure` | OpenAI-compatible chat completions | `OPENAI_API_KEY` (plus optional `OPENAI_MODEL`, default `gpt-5.4-mini`, and `OPENAI_BASE_URL`) |
 | `deepseek` / `ds` | DeepSeek | `DEEPSEEK_API_KEY` (optional `DEEPSEEK_MODEL`, default `deepseek-flash`) |
 | `qwen` / `dashscope` | DashScope compatible mode | `DASHSCOPE_API_KEY` (optional `QWEN_MODEL`, default `qwen3.7-plus`) |
-| `custom` | Any OpenAI-compatible endpoint | `SORA_BASE_URL`; the key is optional and is never borrowed from `OPENAI_API_KEY` |
+| `custom` | Any OpenAI-compatible endpoint | `SORA_BASE_URL` (optional `SORA_CUSTOM_MODEL`); the key is optional (`SORA_CUSTOM_API_KEY`) and is never borrowed from `OPENAI_API_KEY` |
 
 A real provider with no key raises `ProviderConfigError` naming the exact
 environment variable; keys are never reused across providers. Plain HTTP base
@@ -1448,7 +1450,7 @@ optional rules → decay → expire → mark → post-consolidation backup → r
 
 | Env var | Default | Meaning |
 | --- | --- | --- |
-| `SORA_MEMORY` | `true` | Master switch; `0` disables memory entirely. Setting `features.memory.enabled=false` without this env switch uses daily-only mode. |
+| `SORA_MEMORY` | `true` | Master switch; `0` disables memory entirely. Setting `features.memory.enabled=false` without this env switch uses daily-only mode; `features.memory.sidecar=false` also selects daily-only mode and never starts the sidecar. |
 | `SORA_MEMORY_ROOT` | `~/.sora_agent` | Root for db, daily files, backups, logs. |
 | `SORA_MEMORY_USER_ID` | `sora` | CLI/local long-term namespace; channel messages use `<channel>:<sender_id>`. |
 | `SORA_MEMORY_RECALL_TOP_K` | `8` (1–50) | Recall result budget. |
@@ -1460,6 +1462,7 @@ optional rules → decay → expire → mark → post-consolidation backup → r
 | `SORA_MEMORY_RECALL_RERANK` | `true` | Near-duplicate suppression and query-overlap rerank. |
 | `SORA_MEMORY_TTL_DAYS` | `90` | Default lifetime for transferred verbatim memories; `0` disables TTL expiry. |
 | `SORA_MEMORY_AUTO_DOWNLOAD` | `true` | Download the sidecar when missing. |
+| `SORA_MEMORY_BACKUP` | `true` | Keep pre/post dream snapshots and daily backups; configuration `features.memory.backup=false` disables them. |
 | `SORA_MEMORY_DOWNLOAD_BASE_URL` | CortexDB release base URL | Where to download the sidecar from. |
 | `SORA_MEMORY_SIDECAR_BIN` | — | Use an existing binary instead. |
 | `SORA_MEMORY_SIDECAR_VERSION` | `2.139.1` | Release to download. |
@@ -1787,7 +1790,7 @@ The config file is deliberately plain JSON:
   },
   "channel": {"kind": "telegram", "allow_from": ["123456789"], "parse_mode": null},
   "features": {
-    "memory": {"enabled": true, "sidecar": true, "auto_download": true},
+    "memory": {"enabled": true, "sidecar": true, "auto_download": true, "backup": true},
     "files": {
       "enabled": true,
       "max_file_bytes": 20971520,
@@ -1912,6 +1915,7 @@ Command-line flags override all of these. The same precedence applies to
 | Variable | Used by |
 | --- | --- |
 | `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_BASE_URL` | `openai` / `azure` provider. Not used by other provider kinds. |
+| `SORA_CUSTOM_API_KEY`, `SORA_CUSTOM_MODEL`, `SORA_BASE_URL` | `custom` provider; the key is optional and never falls back to `OPENAI_API_KEY`. |
 | `DEEPSEEK_API_KEY`, `DEEPSEEK_MODEL` | `deepseek` provider. |
 | `DASHSCOPE_API_KEY`, `QWEN_MODEL` | `qwen` provider. |
 | `SORA_VISION_MODEL`, `SORA_VISION_BASE_URL`, `SORA_VISION_API_KEY` | Optional image-description model. Falls back to the main provider when it is known to accept images. |

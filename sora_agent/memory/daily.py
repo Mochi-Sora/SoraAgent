@@ -361,7 +361,7 @@ class DailyStore:
         limit: int,
         session_ids: Sequence[str] = (),
     ) -> list[DailyHit]:
-        clauses = " OR ".join("lower(content) LIKE ?" for _ in tokens)
+        clauses = "(" + " OR ".join("lower(content) LIKE ?" for _ in tokens) + ")"
         params: list[Any] = ["%" + token.lower() + "%" for token in tokens]
         if session_ids:
             marks = ",".join("?" for _ in session_ids)

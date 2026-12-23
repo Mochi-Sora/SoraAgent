@@ -88,6 +88,13 @@ die() {
     exit 1
 }
 
+extras_has_cli() {
+    case ",$(printf '%s' "${EXTRAS:-}" | tr -d ' ')," in
+        *",cli,"*) return 0 ;;
+    esac
+    return 1
+}
+
 is_dangerous_dir() {
     dir=${1%/}
     [ -n "$dir" ] || return 0
@@ -118,32 +125,96 @@ strip_path_block() {
     grep -qF '# >>> sora-agent >>>' "$file" 2>/dev/null || return 0
     tmp_file="$(mktemp "${TMPDIR:-/tmp}/sora-agent.rc.XXXXXX")"
     awk '
-        /^# >>> sora-agent >>>$/ { skip = 1; next }
-        /^# <<< sora-agent <<<$/ { skip = 0; next }
-        !skip { print }
+        $0 == "# >>> sora-agent >>>" {
+            if (in_block) {
+                pending = pending $0 ORS
+            } else {
+                in_block = 1
+                pending = $0 ORS
+            }
+            next
+        }
+        $0 == "# <<< sora-agent <<<" {
+            if (in_block) {
+                in_block = 0
+                pending = ""
+                next
+            }
+            print
+            next
+        }
+        in_block {
+            pending = pending $0 ORS
+            next
+        }
+        { print }
+        END {
+            if (in_block) { printf "%s", pending }
+        }
     ' "$file" > "$tmp_file"
     cat "$tmp_file" > "$file"
     rm -f "$tmp_file"
 }
 
+wrapper_is_managed() {
+    file=$1
+    name=$2
+    [ -f "$file" ] || return 1
+    if grep -qF '# managed by sora-agent installer' "$file" 2>/dev/null; then
+        return 0
+    fi
+    if [ -n "$name" ] && [ -n "${INSTALL_DIR:-}" ] \
+        && grep -qF "$INSTALL_DIR/venv/bin/$name" "$file" 2>/dev/null; then
+        return 0
+    fi
+    return 1
+}
+
+guard_wrapper_target() {
+    target=$1
+    name=$2
+    [ -e "$target" ] || [ -L "$target" ] || return 0
+    if wrapper_is_managed "$target" "$name"; then
+        return 0
+    fi
+    backup="$target.sora-agent-backup"
+    if [ -e "$backup" ] || [ -L "$backup" ]; then
+        die "$target was not created by this installer and $backup already exists; move it aside and re-run"
+    fi
+    warn "backing up existing $target to $backup"
+    mv "$target" "$backup"
+}
+
+remove_wrapper_file() {
+    target=$1
+    name=$2
+    { [ -e "$target" ] || [ -L "$target" ]; } || return 0
+    if wrapper_is_managed "$target" "$name"; then
+        rm -f "$target"
+    else
+        warn "leaving $target; it was not created by this installer"
+    fi
+}
+
 remove_wrappers() {
     for name in sora sora-gateway sora-memory; do
-        target="$BIN_DIR/$name"
-        [ -f "$target" ] || continue
-        if grep -qF '# managed by sora-agent installer' "$target" 2>/dev/null \
-            || grep -qF "$INSTALL_DIR/venv/bin/$name" "$target" 2>/dev/null; then
-            rm -f "$target"
-        else
-            warn "leaving $target; it was not created by this installer"
-        fi
+        remove_wrapper_file "$BIN_DIR/$name" "$name"
     done
+    remove_wrapper_file "$BIN_DIR/sora-desktop" "sora-desktop"
+    if [ -n "${HOME:-}" ]; then
+        local_bin="${HOME%/}/.local/bin"
+        if [ "${BIN_DIR%/}" != "$local_bin" ]; then
+            remove_wrapper_file "$local_bin/sora-desktop" "sora-desktop"
+        fi
+    fi
 }
 
 uninstall() {
     remove_wrappers
     if [ -d "$INSTALL_DIR" ]; then
         if [ -f "$INSTALL_DIR/venv/pyvenv.cfg" ] \
-            || [ -x "$INSTALL_DIR/venv/bin/sora" ]; then
+            || [ -x "$INSTALL_DIR/venv/bin/sora" ] \
+            || [ -f "$INSTALL_DIR/.sora-agent-runtime" ]; then
             info "Removing $INSTALL_DIR"
             rm -rf "$INSTALL_DIR"
         else
@@ -294,10 +365,9 @@ MODE_EXPLICIT=0
 if [ -n "$MODE" ]; then
     MODE_EXPLICIT=1
     if [ "$NO_SETUP" -eq 0 ]; then
-        case ",$(printf '%s' "$EXTRAS" | tr -d ' ')," in
-            *",cli,"*) ;;
-            *) die "--mode requires the 'cli' extra (current SORA_EXTRAS=$EXTRAS)" ;;
-        esac
+        if ! extras_has_cli; then
+            die "--mode requires the 'cli' extra (current SORA_EXTRAS=$EXTRAS)"
+        fi
     fi
 fi
 
@@ -307,8 +377,35 @@ if [ -d "$INSTALL_DIR" ] && [ -n "$(ls -A "$INSTALL_DIR" 2>/dev/null || true)" ]
     die "$INSTALL_DIR is not empty and does not look like a SoraAgent install"
 fi
 
+VENV_DIR="$INSTALL_DIR/venv"
+VENV_PY="$VENV_DIR/bin/python"
+
 PM=""
 APT_UPDATED=0
+
+has_managed_python() {
+    if [ -n "${INSTALL_DIR:-}" ]; then
+        if [ -x "$INSTALL_DIR/venv/bin/python" ] \
+            && "$INSTALL_DIR/venv/bin/python" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
+            return 0
+        fi
+        if [ -x "${VENV_PY:-}" ] \
+            && "$VENV_PY" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
+            return 0
+        fi
+        if [ -d "$INSTALL_DIR/python" ]; then
+            for version in python3.14 python3.13 python3.12 python3.11 python3 python; do
+                for candidate in "$INSTALL_DIR/python"/bin/"$version" "$INSTALL_DIR/python"/*/bin/"$version"; do
+                    [ -x "$candidate" ] || continue
+                    if "$candidate" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
+                        return 0
+                    fi
+                done
+            done
+        fi
+    fi
+    return 1
+}
 
 find_python_command() {
     for candidate in python3.14 python3.13 python3.12 python3.11 python3 python; do
@@ -433,7 +530,14 @@ install_python_from_pm() {
             # AppStream package such as python3.12 when it is available.
             for base in python3.14 python3.13 python3.12 python3.11; do
                 pkg_available "$base" || continue
-                pkg_install "$base" && return 0
+                packages="$base"
+                if pkg_available "${base}-venv"; then
+                    packages="$packages ${base}-venv"
+                fi
+                if pkg_available "${base}-pip"; then
+                    packages="$packages ${base}-pip"
+                fi
+                pkg_install $packages && return 0
             done
             return 1
             ;;
@@ -524,7 +628,8 @@ ensure_system_dependencies() {
     if ! command -v tar >/dev/null 2>&1; then
         missing="$missing tar"
     fi
-    if [ -z "$PYTHON_BIN" ] && ! find_python_command >/dev/null 2>&1; then
+    if [ -z "$PYTHON_BIN" ] && ! has_managed_python \
+        && ! find_python_command >/dev/null 2>&1; then
         missing="$missing python"
     fi
     [ -n "$missing" ] || return 0
@@ -551,7 +656,8 @@ ensure_system_dependencies() {
 
     case " $missing " in
         *" python "*)
-            if [ -z "$PYTHON_BIN" ] && ! find_python_command >/dev/null 2>&1; then
+            if [ -z "$PYTHON_BIN" ] && ! has_managed_python \
+                && ! find_python_command >/dev/null 2>&1; then
                 if [ -n "$PM" ]; then
                     warn "could not find Python 3.11+ from $PM; trying a standalone Python build"
                 else
@@ -587,6 +693,36 @@ find_python() {
         fi
         PYTHON_BIN=$candidate
         return 0
+    fi
+
+    managed_venv_py="${VENV_PY:-${VENV_DIR:-${INSTALL_DIR:-}/venv}/bin/python}"
+    if [ -x "$managed_venv_py" ] \
+        && "$managed_venv_py" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
+        PYTHON_BIN=$managed_venv_py
+        return 0
+    fi
+
+    standalone_dir="${INSTALL_DIR:-}/python"
+    if [ -n "${INSTALL_DIR:-}" ] && [ -d "$standalone_dir" ]; then
+        uv_bin="$INSTALL_DIR/uv/uv"
+        if [ -x "$uv_bin" ]; then
+            candidate="$(UV_PYTHON_INSTALL_DIR="$standalone_dir" UV_PYTHON_PREFERENCE=only-managed \
+                "$uv_bin" python find 3.12 2>/dev/null || true)"
+            if [ -n "$candidate" ] && [ -x "$candidate" ] \
+                && "$candidate" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
+                PYTHON_BIN=$candidate
+                return 0
+            fi
+        fi
+        for version in python3.14 python3.13 python3.12 python3.11 python3 python; do
+            for candidate in "$standalone_dir"/bin/"$version" "$standalone_dir"/*/bin/"$version"; do
+                [ -x "$candidate" ] || continue
+                if "$candidate" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
+                    PYTHON_BIN=$candidate
+                    return 0
+                fi
+            done
+        done
     fi
 
     for candidate in python3.14 python3.13 python3.12 python3.11 python3 python; do
@@ -683,14 +819,15 @@ fi
 [ -d "$SOURCE" ] || die "source directory not found: $SOURCE"
 [ -f "$SOURCE/pyproject.toml" ] || die "$SOURCE does not look like a SoraAgent checkout (pyproject.toml missing)"
 
-VENV_DIR="$INSTALL_DIR/venv"
-VENV_PY="$VENV_DIR/bin/python"
-
 mkdir -p "$INSTALL_DIR" "$BIN_DIR"
 
 if [ -x "$VENV_PY" ] && ! "$VENV_PY" -m pip --version >/dev/null 2>&1; then
     info "Existing virtual environment has no pip; rebuilding it..."
     rm -rf "$VENV_DIR"
+    if [ "${PYTHON_BIN:-}" = "$VENV_PY" ]; then
+        PYTHON_BIN=""
+        find_python
+    fi
 fi
 
 if [ ! -x "$VENV_PY" ]; then
@@ -742,6 +879,7 @@ fi
 for name in sora sora-gateway sora-memory; do
     target="$VENV_DIR/bin/$name"
     [ -x "$target" ] || die "installation completed but $name is missing"
+    guard_wrapper_target "$BIN_DIR/$name" "$name"
     wrapper_tmp="$BIN_DIR/.sora-agent-$name.$$"
     quoted_target="$(printf '%q' "$target")"
     printf '#!/usr/bin/env sh\n# managed by sora-agent installer\nexec %s "$@"\n' "$quoted_target" > "$wrapper_tmp"
@@ -779,21 +917,27 @@ case ":$PATH:" in
         ;;
 esac
 
-"$VENV_DIR/bin/sora" --version >/dev/null 2>&1 \
-    || warn "sora did not start correctly"
-"$VENV_DIR/bin/sora-gateway" --help >/dev/null 2>&1 \
-    || warn "sora-gateway did not start correctly"
-"$VENV_DIR/bin/sora-memory" --help >/dev/null 2>&1 \
-    || warn "sora-memory did not start correctly"
+verify_installation() {
+    if extras_has_cli; then
+        "$VENV_DIR/bin/sora" --version >/dev/null 2>&1 \
+            || warn "sora did not start correctly"
+    fi
+    "$VENV_DIR/bin/sora-gateway" --help >/dev/null 2>&1 \
+        || warn "sora-gateway did not start correctly"
+    "$VENV_DIR/bin/sora-memory" --help >/dev/null 2>&1 \
+        || warn "sora-memory did not start correctly"
+}
+
+verify_installation
 
 printf '\nSoraAgent installed.\n\n'
 printf 'Install root: %s\n' "$INSTALL_DIR"
 printf 'Commands:     %s\n' "$BIN_DIR"
 
 HAS_CLI=0
-case ",$(printf '%s' "$EXTRAS" | tr -d ' ')," in
-    *",cli,"*) HAS_CLI=1 ;;
-esac
+if extras_has_cli; then
+    HAS_CLI=1
+fi
 
 if [ "$NO_SETUP" -eq 1 ]; then
     :
@@ -828,6 +972,7 @@ else
         if [ -n "$BRIDGE" ]; then
             export SORA_BRIDGE="$BRIDGE"
         fi
+        export SORA_BIN_DIR="$BIN_DIR"
         if ! "$VENV_DIR/bin/sora" setup --mode "$MODE" <&3; then
             warn "setup did not finish; run: $VENV_DIR/bin/sora setup --mode $MODE"
         fi
@@ -854,12 +999,9 @@ case ":$PATH:" in
         ;;
 esac
 
-case ",$EXTRAS," in
-    *",cli,"*)
-        printf '\nTo upgrade later, run: sora update\n'
-        ;;
-    *)
-        printf '\nTo upgrade later, re-run this installer (the CLI extra is not installed).\n'
-        ;;
-esac
+if [ "$HAS_CLI" -eq 1 ]; then
+    printf '\nTo upgrade later, run: sora update\n'
+else
+    printf '\nTo upgrade later, re-run this installer (the CLI extra is not installed).\n'
+fi
 printf 'To remove SoraAgent: install.sh --uninstall\n'

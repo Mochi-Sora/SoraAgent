@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import atexit
+import contextvars
 import logging
 import re
 import threading
@@ -32,6 +33,17 @@ _ACTION_TAIL_RE = re.compile(
 )
 
 
+_RUN_TASK: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "sora_memory_task", default=""
+)
+_RUN_SESSION: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "sora_memory_session", default=""
+)
+_RUN_USER: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "sora_memory_user", default=""
+)
+
+
 class MemoryHook:
     def __init__(
         self,
@@ -53,7 +65,6 @@ class MemoryHook:
         self.sidecar = sidecar or SidecarManager(self.config)
         self.backup = backup or BackupManager(self.config)
         self.identity = identity
-        self._pending = threading.local()
         self._client = client
         self._backend_lock = threading.Lock()
         self._failure_until = 0.0
@@ -112,12 +123,8 @@ class MemoryHook:
     def recall(
         self, query: str, scope: str = "auto", k: int | None = None
     ) -> str:
-        session_id = str(
-            getattr(self._pending, "session_id", "") or ""
-        ).strip()
-        user_id = str(
-            getattr(self._pending, "user_id", "") or ""
-        ).strip()
+        session_id = _RUN_SESSION.get().strip()
+        user_id = _RUN_USER.get().strip()
         return self.recall_service.recall(
             query,
             scope=scope,
@@ -130,17 +137,17 @@ class MemoryHook:
         # The user message is intentionally not written yet.  It is buffered
         # until after the provider has had a chance to apply a <user_edit>
         # block, so the memory firewall can redact against the updated profile.
-        self._pending.task = str(task)
-        self._pending.session_id = _session_id(state, self.daily.session_id)
-        self._pending.user_id = _user_id(state, self.config.user_id)
+        _RUN_TASK.set(str(task))
+        _RUN_SESSION.set(_session_id(state, self.daily.session_id))
+        _RUN_USER.set(_user_id(state, self.config.user_id))
 
     def after_run(self, result: Any, state: Any = None) -> None:
         if not self.config.enabled:
             return
-        task = getattr(self._pending, "task", "")
-        self._pending.task = ""
-        self._pending.session_id = ""
-        self._pending.user_id = ""
+        task = _RUN_TASK.get()
+        _RUN_TASK.set("")
+        _RUN_SESSION.set("")
+        _RUN_USER.set("")
         user_text = self._redact_memory(task)
         self._append_daily("user", user_text, state)
         final = _final_answer(result)

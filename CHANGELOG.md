@@ -6,6 +6,48 @@ Versions before 0.2.0 were development builds: they were not tagged or published
 as GitHub releases, so the 0.1.x entries below are history rather than
 installable tags.
 
+## [0.5.5] - 2026-12-23
+
+### Fixed
+
+- **Installers:** `install.ps1` accepts the documented `-NoSetup`, `-NoDeps`,
+  `-WithBridge`, and `-NoBridge` switches; `install.sh` reuses a provisioned
+  standalone Python/venv on re-runs (including `--no-deps`), recognizes
+  `.sora-agent-runtime` during uninstall, probes matching pip/venv packages on
+  dnf/yum, backs up non-managed wrappers instead of overwriting them, removes
+  setup-created `sora-desktop` wrappers, avoids truncating rc files with an
+  unmatched marker, and skips the CLI probe for core-only installs.
+- **Setup and providers:** switching providers resets the model and context
+  window to the new provider's defaults; the `custom` provider uses
+  `SORA_CUSTOM_API_KEY` and never borrows `OPENAI_API_KEY`; Advanced Setup
+  includes the core tool pack section; numeric prompts enforce their upper
+  bounds; the post-setup gateway command is valid; provider kinds are
+  validated; and invalid UTF-8 config/secrets raise `SettingsError`.
+- **Doctor and bridge:** channel warnings follow the active channel, the
+  memory probe no longer downloads/starts the CortexDB sidecar, and bridge
+  version detection queries the discovered command instead of stale metadata.
+- **Memory:** `features.memory.sidecar=false` selects daily-only mode without
+  starting the sidecar; `features.memory.backup=false` suppresses dream/daily
+  backups; gateway and chat agree on daily-only mode; parallel recall keeps its
+  session/principal context; and the daily LIKE fallback keeps session filters
+  parenthesized.
+- **Runtime safety:** a stopped or denied tool call prevents later calls in
+  the same turn from executing; `patch` refuses truncated or non-UTF-8 files
+  instead of corrupting them; specialists no longer inherit calendar tools or
+  parent identity/clock wrappers, and their manifest approval policy is
+  applied; the edit gate no longer treats generic `I'm`/`state:` phrases as
+  explicit identity/state requests; and hidden core tools must be loaded
+  through `find_tools` before execution.
+- **Channels:** Telegram retries plain text when markup is rejected, approval
+  prompts preserve channel routing metadata, and iMessage downloads attachments
+  when `download_attachments` is enabled.
+- **Protocol v2:** `core.resume` replays events across reconnects with session
+  ownership checks, `core.cancel` enforces session/principal ownership, and
+  advertised frame/inflight/hello limits are enforced.
+- **Updater:** GitHub API failures are reported instead of falling back to
+  `main`; `--check` compares explicit tags; checkout updates honor `--repo`.
+- The SoraDesk bridge pin is 0.3.1, matching the current SoraDesk release.
+
 ## [0.5.4] - 2026-12-15
 
 ### Fixed

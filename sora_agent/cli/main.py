@@ -213,11 +213,20 @@ def set_key(
     elif target == "provider":
         kind = provider_kind(settings) if settings is not None else "openai"
         info = provider_info(kind)
-        env_name = info.key_env if info is not None else "OPENAI_API_KEY"
+        if info is None or not info.key_env:
+            ui.error(
+                f"provider {kind!r} does not use an API key; choose a real provider first"
+            )
+            raise typer.Exit(1)
+        env_name = info.key_env
         label = f"{env_name} for {kind}"
     else:
         raise typer.BadParameter("target must be `provider` or `telegram`")
-    value = prompts.password(label, allow_blank=False)
+    try:
+        value = prompts.password(label, allow_blank=False)
+    except (prompts.WizardCancelled, KeyboardInterrupt) as exc:
+        ui.error("A value is required; nothing was saved.")
+        raise typer.Exit(1) from exc
     update_secrets({env_name: value})
     ui.success(f"Saved {env_name} to {secrets_path()}")
     ui.info(

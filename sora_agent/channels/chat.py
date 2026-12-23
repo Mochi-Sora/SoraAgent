@@ -26,6 +26,7 @@ from ..eval import (
 from ..providers import Message
 from ..runner import RunEvent, RunMetrics, RunResult
 from ..runtime import AgentRuntime, RunRequest, wrap_identity
+from ..session_context import use_session_key
 from ..state import StateConfig, StateManager, state_session_id
 from ..state_provider import StatefulProvider
 from ..tool_search import FIND_TOOLS_NAME
@@ -207,6 +208,7 @@ class ChatHandler:
         state_root: str | Any | None = None,
     ) -> None:
         self.provider = provider
+        self._base_provider = provider
         self.registry = registry or ToolRegistry()
         if self.registry.has(FIND_TOOLS_NAME):
             raise ValueError(
@@ -380,24 +382,25 @@ class ChatHandler:
         self._notify("before_run", inbound.content, state)
         self._delegate_context.inbound = inbound
         try:
-            run = AgentRuntime.run(
-                RunRequest(
-                    provider=provider,
-                    registry=self.registry,
-                    messages=messages,
-                    memory_tool=self.memory_tool,
-                    approval=approval,
-                    max_steps=self.max_steps,
-                    max_result_chars=self.max_tool_result_chars,
-                    tool_timeout=self.tool_timeout,
-                    provider_retries=self.provider_retries,
-                    context=f"channel={inbound.channel}",
-                    on_delta=on_delta if writer is not None else None,
-                    should_stop=lambda: token.cancelled,
-                    on_event=self.on_event,
-                    always_visible=("find_delegates", "delegate_to_agent"),
+            with use_session_key(key):
+                run = AgentRuntime.run(
+                    RunRequest(
+                        provider=provider,
+                        registry=self.registry,
+                        messages=messages,
+                        memory_tool=self.memory_tool,
+                        approval=approval,
+                        max_steps=self.max_steps,
+                        max_result_chars=self.max_tool_result_chars,
+                        tool_timeout=self.tool_timeout,
+                        provider_retries=self.provider_retries,
+                        context=f"channel={inbound.channel}",
+                        on_delta=on_delta if writer is not None else None,
+                        should_stop=lambda: token.cancelled,
+                        on_event=self.on_event,
+                        always_visible=("find_delegates", "delegate_to_agent"),
+                    )
                 )
-            )
         finally:
             with contextlib.suppress(AttributeError):
                 del self._delegate_context.inbound
@@ -662,7 +665,7 @@ class ChatHandler:
         from ..agent import Agent
 
         child = Agent(
-            provider=self.provider,
+            provider=self._base_provider,
             registry=child_registry,
             approval=approval,
             memory=False,

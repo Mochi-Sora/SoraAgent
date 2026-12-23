@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import sys
 import threading
 import time
 from collections.abc import Callable, Mapping
@@ -10,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from ..agent import Agent
+from ..approval import ApprovalGate, AutoApprovalGate
 from ..runtime_setup import build_provider, build_registry
 from ..settings import Settings
 from ..toolpack.config import ToolPackConfig
@@ -19,6 +21,24 @@ from .model import DelegationAgent, DelegationError
 from .store import DelegationStore
 
 log = logging.getLogger(__name__)
+
+
+class _DenyApprovalGate(ApprovalGate):
+    def request(self, action: str, detail: str) -> bool:
+        return False
+
+
+def _effective_approval(agent: DelegationAgent, approval: Any, fallback: Any) -> Any:
+    """Apply the specialist manifest's approval policy."""
+    if agent.approval == "off":
+        return AutoApprovalGate()
+    gate = approval or fallback
+    if gate is None:
+        return ApprovalGate()
+    if isinstance(gate, AutoApprovalGate):
+        # The manifest asks for approval; never silently auto-approve.
+        return ApprovalGate() if sys.stdin.isatty() else _DenyApprovalGate()
+    return gate
 
 
 class ReadOnlyMemory:
@@ -104,6 +124,7 @@ def build_specialist_registry(
                 "remember_daily",
                 "Append a note to this specialist's daily store.",
                 aliases=("daily log", "specialist memory", "remember today"),
+                hidden=True,
             )
         )
         scoped.add(
@@ -113,6 +134,7 @@ def build_specialist_registry(
                 "Search this specialist's recent daily stores.",
                 read_only=True,
                 aliases=("daily log", "specialist memory", "recall today"),
+                hidden=True,
             )
         )
     if not any(tool.name not in {"delegate_task"} for tool in scoped.all()):
@@ -216,9 +238,11 @@ class SpecialistAgentRunner:
         child = Agent(
             provider=provider,
             registry=registry,
-            approval=approval or self.approval,
+            approval=_effective_approval(agent, approval, self.approval),
             memory=memory,
             identity=False,
+            clock=False,
+            calendar=False,
             max_steps=max(1, min(50, agent.max_steps)),
             max_tool_result_chars=self.max_tool_result_chars,
             tool_timeout=self.tool_timeout,

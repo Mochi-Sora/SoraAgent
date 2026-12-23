@@ -358,6 +358,7 @@ def _advanced_flow(settings: Settings, secrets: dict[str, str]) -> None:
     _configure_agent(settings, minimal=False)
     _configure_memory(settings)
     _configure_files(settings)
+    _configure_tools(settings)
     _configure_web_search(settings, secrets)
     _configure_code_packages(settings)
     _configure_identity(settings)
@@ -647,6 +648,9 @@ def _desktop_bridge_command() -> list[str] | None:
     """Find an installed SoraDesk bridge command, if there is one."""
     name = "sora-desktop.exe" if os.name == "nt" else "sora-desktop"
     candidates: list[str] = []
+    configured_bin = os.getenv("SORA_BIN_DIR", "").strip()
+    if configured_bin:
+        candidates.append(str(Path(configured_bin) / name))
     found = shutil.which(name)
     if found:
         candidates.append(found)
@@ -672,12 +676,40 @@ def _desktop_bridge_command() -> list[str] | None:
 
 
 def _bridge_version() -> str | None:
+    """Return the version of the bridge command that will actually run."""
+    command = _desktop_bridge_command()
+    if command is not None:
+        try:
+            result = subprocess.run(
+                [*command, "--version"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            result = None
+        if result is not None and result.returncode == 0:
+            output = (result.stdout or result.stderr or "").strip()
+            for token in reversed(output.split()):
+                candidate = token.strip().lstrip("vV")
+                parts = candidate.split(".")
+                if (
+                    len(parts) >= 2
+                    and parts[0].isdigit()
+                    and parts[1].isdigit()
+                ):
+                    return candidate
+    return _bridge_module_version() or _bridge_metadata_version()
+
+
+def _bridge_metadata_version() -> str | None:
     try:
         from importlib.metadata import version as dist_version
 
         return dist_version("sora-desktop")
-    except Exception:  # noqa: BLE001 - fall back to the module attribute
-        return _bridge_module_version()
+    except Exception:  # noqa: BLE001 - metadata may be missing or stale
+        return None
 
 
 def _bridge_module_version() -> str | None:
@@ -776,16 +808,21 @@ def _link_desktop_command() -> None:
     script = Path(sys.executable).with_name(name)
     if not script.exists():
         return
-    bin_dir = Path.home() / ".local" / "bin"
+    configured_bin = os.getenv("SORA_BIN_DIR", "").strip()
+    bin_dir = Path(configured_bin) if configured_bin else Path.home() / ".local" / "bin"
     try:
         bin_dir.mkdir(parents=True, exist_ok=True)
         if os.name == "nt":
             wrapper = bin_dir / "sora-desktop.cmd"
-            wrapper.write_text(f'@echo off\r\n"{script}" %*\r\n', encoding="utf-8")
+            wrapper.write_text(
+                f'@echo off\r\nrem managed by sora-agent installer\r\n"{script}" %*\r\n',
+                encoding="utf-8",
+            )
         else:
             wrapper = bin_dir / "sora-desktop"
             wrapper.write_text(
-                f'#!/usr/bin/env sh\nexec "{script}" "$@"\n', encoding="utf-8"
+                f'#!/usr/bin/env sh\n# managed by sora-agent installer\nexec "{script}" "$@"\n',
+                encoding="utf-8",
             )
             wrapper.chmod(0o755)
     except OSError as exc:
@@ -1024,9 +1061,11 @@ def _configure_provider(
     kind = prompts.select(
         "Provider", choices, default=previous_kind
     )
+    provider_changed = kind != previous_kind
     settings.provider.kind = kind
-    if kind != previous_kind:
+    if provider_changed:
         settings.provider.base_url = None
+        settings.provider.context_window = FALLBACK_CONTEXT_WINDOW
 
     if kind == "mock":
         settings.provider.model = "mock"
@@ -1039,6 +1078,10 @@ def _configure_provider(
     info = provider_info(kind)
     if info is None:
         raise SettingsError(f"unknown provider kind: {kind}")
+    if provider_changed:
+        settings.provider.model = info.default_model
+        if info.models:
+            settings.provider.context_window = info.models[0].context_window
 
     if kind == "custom":
         settings.provider.base_url = prompts.text(
@@ -1066,7 +1109,8 @@ def _configure_provider(
     model_choices = [(item.display, item.id) for item in info.models]
     known_models = {value for _, value in model_choices}
     if (
-        settings.provider.model
+        not provider_changed
+        and settings.provider.model
         and settings.provider.model not in known_models
         and settings.provider.model != "mock"
     ):
@@ -1141,6 +1185,7 @@ def _configure_provider(
             "Provider retries for transient failures",
             settings.limits.provider_retries,
             0,
+            20,
         )
         if prompts.confirm(
             "Send one tiny test request to verify the connection?",
@@ -1319,7 +1364,7 @@ def _configure_memory(settings: Settings) -> None:
         default=memory.retrieval_mode,
     )
     memory.recall_top_k = _ask_int(
-        "Recall results (top k)", memory.recall_top_k, 1
+        "Recall results (top k)", memory.recall_top_k, 1, 50
     )
     memory.recall_max_chars = _ask_int(
         "Maximum characters in a recall result",
@@ -1328,10 +1373,10 @@ def _configure_memory(settings: Settings) -> None:
     )
     if memory.dream:
         memory.dream_hour_utc = _ask_int(
-            "Dream hour (UTC, 0–23)", memory.dream_hour_utc, 0
+            "Dream hour (UTC, 0–23)", memory.dream_hour_utc, 0, 23
         )
         memory.dream_rounds = _ask_int(
-            "Dream rounds", memory.dream_rounds, 1
+            "Dream rounds", memory.dream_rounds, 1, 20
         )
     if memory.sidecar:
         binary = prompts.text(
@@ -1993,13 +2038,17 @@ def _prepare_sidecar(settings: Settings, secrets: dict[str, str]) -> None:
     try:
         from ..memory.config import MemoryConfig
         from ..memory.sidecar import SidecarManager
-        from ..runtime_setup import openai_compatible_base, resolve_api_key
+        from ..runtime_setup import (
+            effective_model,
+            openai_compatible_base,
+            resolve_api_key,
+        )
 
         memory = settings.features.memory
         config = MemoryConfig.from_settings(
             memory.__dict__,
             root=settings.paths.memory_root,
-            wake_model=settings.provider.model if memory.wake else "",
+            wake_model=effective_model(settings) if memory.wake else "",
             wake_base_url=(
                 openai_compatible_base(settings) or ""
                 if memory.wake
@@ -2039,7 +2088,7 @@ def _next_steps(settings: Settings) -> None:
         start_rows.append(
             (
                 "Chat gateway",
-                f"sora gateway --channel {settings.channel.kind}",
+                f"sora-gateway --channel {settings.channel.kind}",
             )
         )
     if desktop_channel or bridge_ready:

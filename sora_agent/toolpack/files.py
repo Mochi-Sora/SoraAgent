@@ -118,7 +118,25 @@ def register_file_tools(registry: ToolRegistry, config: Any) -> list[Tool]:
         if not str(old_text):
             return "error: old_text must not be empty"
         target = config.resolve(path, must_exist=True)
-        text, _truncated = _read_text(target, config.max_read_bytes)
+        try:
+            size = target.stat().st_size
+        except OSError as exc:
+            return f"error: could not stat {target}: {exc}"
+        if size > config.max_read_bytes:
+            return (
+                f"error: {target} is {size} bytes, above max_read_bytes="
+                f"{config.max_read_bytes}; refusing to patch a truncated view"
+            )
+        try:
+            data = target.read_bytes()
+        except OSError as exc:
+            return f"error: could not read {target}: {exc}"
+        if b"\x00" in data[:4096]:
+            return f"error: {target} looks like a binary file (NUL byte detected)"
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            return f"error: {target} is not valid UTF-8; patch only supports UTF-8 text"
         count = text.count(old_text)
         if count == 0:
             return f"error: old_text was not found in {target}"

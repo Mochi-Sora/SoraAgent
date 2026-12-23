@@ -222,7 +222,7 @@ def test_checkout_update_pulls_branch_and_reinstalls(tmp_path, monkeypatch):
     monkeypatch.setattr(update, "_install_source", fake_install)
 
     info = update.InstallInfo("0.1.0", tmp_path, True)
-    update._update_checkout(info, "main", ("cli",), "owner/repo")
+    update._update_checkout(info, "main", ("cli",), "")
 
     assert ("pull", "--ff-only", "origin", "main") in calls
     assert installed == [(tmp_path, ("cli",), True)]

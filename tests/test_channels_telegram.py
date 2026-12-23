@@ -442,6 +442,116 @@ def test_send_propagates_transport_errors():
     asyncio.run(scenario())
 
 
+def test_send_retries_without_parse_mode_after_http_400():
+    class ParseModeTransport(FakeTransport):
+        def __init__(self):
+            super().__init__()
+            self.attempts = []
+
+        def send_message(
+            self,
+            chat_id,
+            text,
+            *,
+            reply_to=None,
+            parse_mode=None,
+            reply_markup=None,
+            message_thread_id=None,
+        ):
+            self.attempts.append(
+                (
+                    chat_id,
+                    text,
+                    reply_to,
+                    parse_mode,
+                    reply_markup,
+                    message_thread_id,
+                )
+            )
+            if parse_mode:
+                raise TelegramError(
+                    "telegram sendMessage failed with HTTP 400: "
+                    "Bad Request: can't parse entities"
+                )
+            return "9"
+
+    async def scenario():
+        transport = ParseModeTransport()
+        channel = TelegramChannel(
+            _config(parse_mode="HTML"), MessageBus(), transport=transport
+        )
+        await channel.send(
+            OutboundMessage(
+                "telegram",
+                "42",
+                "Approval required: order <PO-1>",
+                reply_to="7",
+                metadata={
+                    "kind": "approval",
+                    "approval_id": "abc",
+                    "message_thread_id": 9,
+                },
+                buttons=[["Approve", "Reject"]],
+            )
+        )
+        return transport.attempts
+
+    attempts = asyncio.run(scenario())
+    assert len(attempts) == 2
+    assert attempts[0][3] == "HTML"
+    assert attempts[1][3] is None
+    assert attempts[1][2] == "7"
+    assert attempts[1][4] is not None
+    assert attempts[1][4] == attempts[0][4]
+    assert attempts[1][5] == 9
+
+
+def test_send_plain_text_does_not_retry_http_400():
+    class FailingTransport(FakeTransport):
+        def __init__(self):
+            super().__init__()
+            self.calls = 0
+
+        def send_message(self, *args, **kwargs):
+            self.calls += 1
+            raise TelegramError(
+                "telegram sendMessage failed with HTTP 400: Bad Request"
+            )
+
+    async def scenario():
+        transport = FailingTransport()
+        channel = TelegramChannel(_config(), MessageBus(), transport=transport)
+        with pytest.raises(TelegramError, match="HTTP 400"):
+            await channel.send(OutboundMessage("telegram", "42", "hi"))
+        return transport.calls
+
+    assert asyncio.run(scenario()) == 1
+
+
+def test_send_does_not_retry_unrelated_errors_with_parse_mode():
+    class FailingTransport(FakeTransport):
+        def __init__(self):
+            super().__init__()
+            self.calls = 0
+
+        def send_message(self, *args, **kwargs):
+            self.calls += 1
+            raise TelegramError("boom")
+
+    async def scenario():
+        transport = FailingTransport()
+        channel = TelegramChannel(
+            _config(parse_mode="MarkdownV2"),
+            MessageBus(),
+            transport=transport,
+        )
+        with pytest.raises(TelegramError, match="boom"):
+            await channel.send(OutboundMessage("telegram", "42", "hi"))
+        return transport.calls
+
+    assert asyncio.run(scenario()) == 1
+
+
 async def _wait_for(predicate, timeout: float = 2.0) -> None:
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout

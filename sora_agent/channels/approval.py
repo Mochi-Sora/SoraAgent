@@ -64,6 +64,7 @@ class PendingApproval:
     approval_id: str = ""
     event: threading.Event = field(default_factory=threading.Event)
     decision: bool | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
 
 
 class ApprovalBroker:
@@ -171,6 +172,7 @@ class ApprovalBroker:
             actor=inbound.sender_id,
             reply_to=None if message_id is None else str(message_id),
             thread_id=thread_id,
+            metadata=dict(inbound.metadata),
         )
 
     def request(self, pending: PendingApproval) -> bool:
@@ -200,21 +202,22 @@ class ApprovalBroker:
         loop = self._loop
         if loop is None or loop.is_closed():
             raise RuntimeError("approval broker is not bound to a running loop")
+        metadata = dict(pending.metadata)
+        metadata.update(
+            {
+                "kind": APPROVAL_KIND,
+                "action": pending.action,
+                "approval_id": pending.approval_id,
+            }
+        )
+        if pending.thread_id is not None:
+            metadata["message_thread_id"] = pending.thread_id
         message = OutboundMessage(
             channel=pending.channel,
             chat_id=pending.chat_id,
             content=render_request(pending.action, pending.detail),
             reply_to=pending.reply_to,
-            metadata={
-                "kind": APPROVAL_KIND,
-                "action": pending.action,
-                "approval_id": pending.approval_id,
-                **(
-                    {"message_thread_id": pending.thread_id}
-                    if pending.thread_id is not None
-                    else {}
-                ),
-            },
+            metadata=metadata,
             buttons=[["Approve", "Reject"]],
         )
         # The caller is a worker thread, so hop back onto the event loop.
@@ -236,6 +239,7 @@ class ChannelApprovalGate(ApprovalGate):
         actor: str,
         reply_to: str | None = None,
         thread_id: Any = None,
+        metadata: dict[str, Any] | None = None,
     ) -> None:
         super().__init__()
         self.broker = broker
@@ -245,6 +249,7 @@ class ChannelApprovalGate(ApprovalGate):
         self.actor = actor
         self.reply_to = reply_to
         self.thread_id = thread_id
+        self.metadata = dict(metadata or {})
 
     def request(self, action: str, detail: str) -> bool:
         approved = self.broker.request(
@@ -257,6 +262,7 @@ class ChannelApprovalGate(ApprovalGate):
                 actor=self.actor,
                 reply_to=self.reply_to,
                 thread_id=self.thread_id,
+                metadata=dict(self.metadata),
             )
         )
         self.audit.append(

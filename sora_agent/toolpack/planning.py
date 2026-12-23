@@ -6,6 +6,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal, Optional, Protocol
 
+from ..session_context import current_session_key
 from ..tools import Tool, ToolRegistry
 
 
@@ -142,9 +143,17 @@ def register_planning_tools(
     *,
     clarify_gate: ClarificationGate | None = None,
 ) -> list[Tool]:
-    todos = TodoStore()
+    stores: dict[str, TodoStore] = {}
     gate = clarify_gate or UnavailableClarificationGate()
     added: list[Tool] = []
+
+    def _store() -> TodoStore:
+        key = current_session_key()
+        store = stores.get(key)
+        if store is None:
+            store = TodoStore()
+            stores[key] = store
+        return store
 
     def todo_list(
         action: Annotated[
@@ -159,6 +168,7 @@ def register_planning_tools(
         item_values = list(items or [])
         id_values = list(ids or [])
         mode = str(action or "list").strip().lower()
+        todos = _store()
         if mode == "list":
             return todos.render()
         if mode == "add":

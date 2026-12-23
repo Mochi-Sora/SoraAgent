@@ -214,6 +214,10 @@ class ProviderSettings:
 
     def __post_init__(self) -> None:
         self.kind = self.kind.strip().lower() or "openai"
+        from .model_catalog import is_provider_kind
+
+        if not is_provider_kind(self.kind):
+            raise SettingsError(f"provider.kind is not supported: {self.kind}")
         self.temperature = _as_float(self.temperature, 0.7, minimum=0.0, maximum=2.0)
         self.context_window = _as_int(self.context_window, 272_000, minimum=1_000)
         self.base_url = _as_optional_str(self.base_url)
@@ -788,6 +792,8 @@ def load_settings(path: str | Path | None = None) -> Settings | None:
         raw = target.read_text(encoding="utf-8")
     except FileNotFoundError:
         return None
+    except UnicodeDecodeError as exc:
+        raise SettingsError(f"{target} is not valid UTF-8: {exc}") from exc
     except OSError as exc:
         raise SettingsError(f"cannot read {target}: {exc}") from exc
     try:
@@ -817,6 +823,8 @@ def load_secrets(path: str | Path | None = None) -> dict[str, str]:
         raw = target.read_text(encoding="utf-8")
     except FileNotFoundError:
         return {}
+    except UnicodeDecodeError as exc:
+        raise SettingsError(f"{target} is not valid UTF-8: {exc}") from exc
     except OSError as exc:
         raise SettingsError(f"cannot read {target}: {exc}") from exc
     values: dict[str, str] = {}

@@ -49,6 +49,7 @@ class Tool:
         requires: tuple[str, ...] = (),
         aliases: tuple[str, ...] = (),
         dedupe: bool = False,
+        hidden: bool = False,
     ) -> None:
         self.fn = fn
         self.name = name
@@ -59,6 +60,7 @@ class Tool:
         self.read_only = bool(read_only)
         self.requires = tuple(str(item) for item in requires)
         self.dedupe = bool(dedupe)
+        self.hidden = bool(hidden)
         #: Extra trigger words for lexical tool search (for example
         #: ``("meeting", "appointment")`` for a calendar tool).
         self.aliases = tuple(str(item) for item in aliases)
@@ -245,12 +247,14 @@ class ToolExecutor:
         max_result_chars: int = 4000,
         after_execute: Callable[[ToolCall, ToolResult], None] | None = None,
         tool_timeout: float = 30.0,
+        allowed_names: Callable[[], list[str]] | None = None,
     ) -> None:
         self.registry = registry
         self.approval = approval
         self.max_result_chars = max(0, int(max_result_chars))
         self.after_execute = after_execute
         self.tool_timeout = max(0.1, float(tool_timeout))
+        self.allowed_names = allowed_names
         self._dedupe_results: dict[str, ToolResult] = {}
 
     def execute(self, call: ToolCall) -> ToolResult:
@@ -260,6 +264,17 @@ class ToolExecutor:
             tool = self.registry.get(call.name)
         except KeyError:
             result.content = f"Unknown tool: {call.name}"
+            result.is_error = True
+            return result
+
+        if (
+            self.allowed_names is not None
+            and getattr(tool, "hidden", False)
+            and call.name not in self.allowed_names()
+        ):
+            result.content = (
+                f"Tool {call.name} is not available in this turn; call find_tools first."
+            )
             result.is_error = True
             return result
 

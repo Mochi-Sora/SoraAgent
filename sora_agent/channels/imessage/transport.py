@@ -22,6 +22,10 @@ class IMessageTransport(Protocol):
         """Show the typing indicator."""
         ...
 
+    def download_attachment(self, guid: str, max_bytes: int) -> bytes:
+        """Download one attachment, raising when it exceeds ``max_bytes``."""
+        ...
+
 
 class UrllibIMessageTransport:
     """Minimal BlueBubbles client using ``urllib``."""

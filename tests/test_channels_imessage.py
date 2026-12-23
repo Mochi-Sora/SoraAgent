@@ -33,6 +33,8 @@ class FakeTransport:
     def __init__(self) -> None:
         self.sent: list[tuple] = []
         self.typing: list[str] = []
+        self.downloads: list[tuple] = []
+        self.files: dict[str, bytes] = {}
 
     def send_text(self, chat_guid, text):
         self.sent.append((chat_guid, text))
@@ -40,6 +42,10 @@ class FakeTransport:
 
     def send_typing(self, chat_guid):
         self.typing.append(chat_guid)
+
+    def download_attachment(self, guid, max_bytes):
+        self.downloads.append((guid, max_bytes))
+        return self.files.get(guid, b"attachment-bytes")
 
 
 def _payload(**data_extra):
@@ -183,6 +189,106 @@ def test_ingest_publishes_allowed_messages_once():
 
     message = asyncio.run(scenario())
     assert message.content == "hello"
+
+
+def test_ingest_downloads_attachments_when_enabled():
+    async def scenario():
+        bus = MessageBus()
+        transport = FakeTransport()
+        transport.files["att-1"] = b"photo-bytes"
+        channel = IMessageChannel(
+            _config(download_attachments=True, max_attachment_bytes=1024),
+            bus,
+            transport=transport,
+        )
+        channel._loop = asyncio.get_running_loop()
+        message = parse_event(
+            _payload(
+                text="",
+                attachments=[
+                    {
+                        "transferName": "photo.jpg",
+                        "mimeType": "image/jpeg",
+                        "totalBytes": 10,
+                        "guid": "att-1",
+                    }
+                ],
+            )
+        )
+        assert message is not None
+        await asyncio.to_thread(channel._ingest, message)
+        published = await asyncio.wait_for(bus.next_inbound(), 2)
+        return published, transport
+
+    message, transport = asyncio.run(scenario())
+    assert message.attachments[0].data == b"photo-bytes"
+    assert message.attachments[0].size == len(b"photo-bytes")
+    assert message.attachments[0].error == ""
+    assert transport.downloads == [("att-1", 1024)]
+
+
+def test_ingest_skips_attachment_downloads_when_disabled():
+    async def scenario():
+        bus = MessageBus()
+        transport = FakeTransport()
+        channel = IMessageChannel(_config(), bus, transport=transport)
+        channel._loop = asyncio.get_running_loop()
+        message = parse_event(
+            _payload(
+                text="",
+                attachments=[
+                    {
+                        "transferName": "photo.jpg",
+                        "mimeType": "image/jpeg",
+                        "totalBytes": 10,
+                        "guid": "att-1",
+                    }
+                ],
+            )
+        )
+        assert message is not None
+        await asyncio.to_thread(channel._ingest, message)
+        published = await asyncio.wait_for(bus.next_inbound(), 2)
+        return published, transport
+
+    message, transport = asyncio.run(scenario())
+    assert message.attachments[0].data is None
+    assert transport.downloads == []
+
+
+def test_ingest_records_attachment_download_failures():
+    class FailingTransport(FakeTransport):
+        def download_attachment(self, guid, max_bytes):
+            raise IMessageError("boom")
+
+    async def scenario():
+        bus = MessageBus()
+        transport = FailingTransport()
+        channel = IMessageChannel(
+            _config(download_attachments=True), bus, transport=transport
+        )
+        channel._loop = asyncio.get_running_loop()
+        message = parse_event(
+            _payload(
+                text="",
+                attachments=[
+                    {
+                        "transferName": "photo.jpg",
+                        "mimeType": "image/jpeg",
+                        "totalBytes": 10,
+                        "guid": "att-1",
+                    }
+                ],
+            )
+        )
+        assert message is not None
+        await asyncio.to_thread(channel._ingest, message)
+        published = await asyncio.wait_for(bus.next_inbound(), 2)
+        return published
+
+    message = asyncio.run(scenario())
+    assert message.attachments[0].data is None
+    assert "download failed: boom" in message.attachments[0].error
 
 
 def test_send_and_typing():

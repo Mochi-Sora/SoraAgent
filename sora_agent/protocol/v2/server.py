@@ -6,8 +6,9 @@ import asyncio
 import inspect
 import logging
 import uuid
-from collections import deque
+from collections import OrderedDict, deque
 from collections.abc import Callable, Iterable, Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -44,12 +45,15 @@ from .envelope import (
     success_response,
 )
 from .errors import (
+    CLOSE_HELLO_TIMEOUT,
     CLOSE_PROTOCOL_ERROR,
+    CLOSE_TOO_LARGE,
     CLOSE_UNAUTHORIZED,
     ERROR_BAD_REQUEST,
     ERROR_INTERNAL,
     ERROR_NOT_PAIRED,
     ERROR_PROTOCOL_MISMATCH,
+    ERROR_RATE_LIMITED,
     ERROR_UNAUTHORIZED,
     ERROR_UNSUPPORTED,
     ProtocolError,
@@ -67,6 +71,10 @@ from .plugins import (
 log = logging.getLogger("sora_agent.protocol.v2")
 
 Handler = Callable[["Session", Mapping[str, Any]], Any]
+
+_CURRENT_SESSION: ContextVar[Session | None] = ContextVar(
+    "sora_v2_current_session", default=None
+)
 
 
 @dataclass(frozen=True)
@@ -130,6 +138,15 @@ class ReplayBuffer:
     def __init__(self, maxlen: int = 256) -> None:
         self._events: deque[dict[str, Any]] = deque(maxlen=max(1, maxlen))
 
+    @property
+    def maxlen(self) -> int:
+        return self._events.maxlen or 0
+
+    def resize(self, maxlen: int) -> None:
+        maxlen = max(1, maxlen)
+        if self._events.maxlen != maxlen:
+            self._events = deque(self._events, maxlen=maxlen)
+
     def append(self, frame: Mapping[str, Any]) -> None:
         self._events.append(dict(frame))
 
@@ -153,6 +170,149 @@ class ReplayBuffer:
         return int(self._events[-1].get("seq", 0))
 
 
+@dataclass
+class ReplayEntry:
+    """Server-side replay state for one resumable session id."""
+
+    session_id: str
+    buffer: ReplayBuffer
+    owner: str | None
+    created_at: int
+    updated_at: int
+
+
+class SessionReplayStore:
+    """Bounded, expiring replay buffers keyed by session id.
+
+    Buffers survive connection closure so a new transport can resume the same
+    session after reconnecting. Ownership is recorded as a principal string and
+    checked before replay; entries expire after ``ttl_ms`` of inactivity and the
+    number of retained sessions is capped.
+    """
+
+    def __init__(
+        self,
+        *,
+        replay_window: int = 256,
+        ttl_ms: int = 5 * 60 * 1000,
+        max_sessions: int = 1024,
+        now: Callable[[], int] = now_ms,
+    ) -> None:
+        self._replay_window = max(1, replay_window)
+        self._ttl_ms = max(0, ttl_ms)
+        self._max_sessions = max(1, max_sessions)
+        self._now = now
+        self._entries: OrderedDict[str, ReplayEntry] = OrderedDict()
+
+    def __len__(self) -> int:
+        self._prune()
+        return len(self._entries)
+
+    def _prune(self) -> None:
+        if self._ttl_ms <= 0:
+            return
+        cutoff = self._now() - self._ttl_ms
+        expired = [
+            session_id
+            for session_id, entry in self._entries.items()
+            if entry.updated_at <= cutoff
+        ]
+        for session_id in expired:
+            del self._entries[session_id]
+
+    def _add(
+        self, session_id: str, owner: str | None, replay_window: int | None
+    ) -> ReplayEntry:
+        timestamp = self._now()
+        entry = ReplayEntry(
+            session_id=session_id,
+            buffer=ReplayBuffer(replay_window or self._replay_window),
+            owner=owner,
+            created_at=timestamp,
+            updated_at=timestamp,
+        )
+        self._entries[session_id] = entry
+        while len(self._entries) > self._max_sessions:
+            self._entries.popitem(last=False)
+        return entry
+
+    def _entry(
+        self,
+        session_id: str,
+        *,
+        replay_window: int | None = None,
+        owner: str | None = None,
+    ) -> ReplayEntry:
+        self._prune()
+        entry = self._entries.get(session_id)
+        if entry is None:
+            return self._add(session_id, owner, replay_window)
+        if replay_window is not None:
+            entry.buffer.resize(replay_window)
+        if entry.owner is None and owner is not None:
+            entry.owner = owner
+        self._entries.move_to_end(session_id)
+        return entry
+
+    def get(self, session_id: str) -> ReplayEntry | None:
+        """Return a live entry and refresh its access order/activity time."""
+        self._prune()
+        entry = self._entries.get(session_id)
+        if entry is None:
+            return None
+        entry.updated_at = self._now()
+        self._entries.move_to_end(session_id)
+        return entry
+
+    def buffer(
+        self,
+        session_id: str,
+        *,
+        replay_window: int | None = None,
+        owner: str | None = None,
+    ) -> ReplayBuffer:
+        return self._entry(
+            session_id, replay_window=replay_window, owner=owner
+        ).buffer
+
+    def record(
+        self,
+        session_id: str,
+        frame: Mapping[str, Any],
+        *,
+        replay_window: int | None = None,
+        owner: str | None = None,
+    ) -> None:
+        entry = self._entry(
+            session_id, replay_window=replay_window, owner=owner
+        )
+        entry.buffer.append(frame)
+        entry.updated_at = self._now()
+
+    def bind(
+        self,
+        session_id: str,
+        owner: str | None,
+        *,
+        replay_window: int | None = None,
+    ) -> bool:
+        """Bind an entry to an owning principal without overwriting another."""
+        if owner is None:
+            return True
+        entry = self._entry(session_id, replay_window=replay_window)
+        if entry.owner is None:
+            entry.owner = owner
+            entry.updated_at = self._now()
+            return True
+        if entry.owner == owner:
+            entry.updated_at = self._now()
+            return True
+        return False
+
+    def discard(self, session_id: str) -> None:
+        self._entries.pop(session_id, None)
+
+
 @dataclass(eq=False)
 class Session:
     """Per-connection protocol state."""
@@ -162,21 +322,37 @@ class Session:
     loopback: bool = False
     replay_window: int = 256
     hello_received: bool = False
+    hello_deadline_ms: int | None = None
     authenticated: bool = False
     token: DeviceToken | None = None
     scopes: frozenset[str] = frozenset()
+    principal: str | None = None
     client: dict[str, Any] = field(default_factory=dict)
     pending_code: str | None = None
     close_code: int | None = None
+    inflight: int = 0
     outbox: list[dict[str, Any]] = field(default_factory=list)
-    replay: ReplayBuffer = field(init=False)
     limits: Limits = field(default_factory=lambda: Limits())
     wakeup: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
     flush_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
+    _replay_store: SessionReplayStore | None = field(
+        default=None, repr=False, compare=False
+    )
+    _local_replay: ReplayBuffer = field(init=False, repr=False, compare=False)
     _seq: int = 0
 
     def __post_init__(self) -> None:
-        self.replay = ReplayBuffer(self.replay_window)
+        self._local_replay = ReplayBuffer(self.replay_window)
+
+    @property
+    def replay(self) -> ReplayBuffer:
+        if self._replay_store is not None:
+            return self._replay_store.buffer(
+                self.id,
+                replay_window=self.replay_window,
+                owner=self.principal,
+            )
+        return self._local_replay
 
     def next_seq(self) -> int:
         self._seq += 1
@@ -201,7 +377,15 @@ class Session:
             event_seq=event_seq,
         )
         self.outbox.append(frame)
-        self.replay.append(frame)
+        if self._replay_store is not None:
+            self._replay_store.record(
+                self.id,
+                frame,
+                replay_window=self.replay_window,
+                owner=self.principal,
+            )
+        else:
+            self._local_replay.append(frame)
         self.wakeup.set()
         return frame
 
@@ -209,6 +393,13 @@ class Session:
         frames = self.outbox
         self.outbox = []
         return frames
+
+
+@dataclass
+class _Canceller:
+    callback: Callable[[], bool]
+    session_id: str | None = None
+    principal: str | None = None
 
 
 class ProtocolServer:
@@ -233,6 +424,8 @@ class ProtocolServer:
         plugins: PluginRegistry | None = None,
         plugin_transports: Mapping[str, PluginTransport] | None = None,
         now: Callable[[], int] = now_ms,
+        replay_ttl_ms: int = 5 * 60 * 1000,
+        max_replay_sessions: int = 1024,
     ) -> None:
         self.info = info or ServerInfo()
         self.limits = limits or Limits()
@@ -242,8 +435,14 @@ class ProtocolServer:
         self._now = now
         self._requests: Registry[Handler] = Registry("request")
         self._scopes: dict[str, frozenset[str]] = {}
-        self._cancellers: dict[str, Callable[[], bool]] = {}
+        self._cancellers: dict[str, _Canceller] = {}
         self._sessions: set[Session] = set()
+        self._replays = SessionReplayStore(
+            replay_window=self.limits.replay_window,
+            ttl_ms=replay_ttl_ms,
+            max_sessions=max_replay_sessions,
+            now=now,
+        )
         self._events = EventHub(replay_window=self.limits.replay_window)
         self._events.declare(*event_topics)
         self.products = dict(products or {})
@@ -274,17 +473,46 @@ class ProtocolServer:
         self._scopes[request_type] = frozenset(scopes)
         self._capabilities.add(capability or request_type)
 
-    def register_canceller(self, request_id: str, canceller: Callable[[], bool]) -> None:
-        """Register a callback that cancels an in-flight request or turn."""
-        self._cancellers[request_id] = canceller
+    def register_canceller(
+        self,
+        request_id: str,
+        canceller: Callable[[], bool],
+        session: Session | None = None,
+        *,
+        principal: str | None = None,
+    ) -> None:
+        """Register a callback that cancels an in-flight request or turn.
 
-    def cancel(self, request_id: str) -> bool:
-        """Cancel a registered request or turn."""
-        canceller = self._cancellers.pop(request_id, None)
-        if canceller is None:
+        The canceller is bound to ``session`` (defaulting to the session whose
+        handler is currently running, when available) and its principal. A
+        caller must match that owner, or hold the admin scope, to cancel it.
+        """
+        if session is None:
+            session = _CURRENT_SESSION.get()
+        owner_session = session.id if session is not None else None
+        owner_principal = principal
+        if owner_principal is None and session is not None:
+            owner_principal = session.principal
+        self._cancellers[request_id] = _Canceller(
+            callback=canceller,
+            session_id=owner_session,
+            principal=owner_principal,
+        )
+
+    def cancel(self, request_id: str, session: Session | None = None) -> bool:
+        """Cancel a registered request or turn.
+
+        When ``session`` is provided, the caller must own the canceller or hold
+        the admin scope. Server-internal callers may pass ``None``.
+        """
+        entry = self._cancellers.get(request_id)
+        if entry is None:
             return False
+        if session is not None and not self._may_cancel(entry, session):
+            return False
+        self._cancellers.pop(request_id, None)
         try:
-            return bool(canceller())
+            return bool(entry.callback())
         except Exception:
             log.exception("canceller %s failed", request_id)
             return False
@@ -365,6 +593,27 @@ class ProtocolServer:
             }.get(namespace, set())
         )
 
+    def _may_cancel(self, entry: _Canceller, session: Session) -> bool:
+        if entry.session_id is not None and session.id == entry.session_id:
+            return True
+        if entry.session_id is None and entry.principal is None:
+            return SCOPE_ADMIN in session.scopes
+        if entry.principal is not None and session.principal == entry.principal:
+            owner_active = entry.session_id is not None and any(
+                other.id == entry.session_id for other in self._sessions
+            )
+            if not owner_active:
+                return True
+        if SCOPE_ADMIN in session.scopes:
+            loopback_trusted = (
+                session.loopback
+                and session.token is not None
+                and session.token.device == f"loopback:{session.remote}"
+            )
+            if not loopback_trusted:
+                return True
+        return False
+
     # -- sessions -------------------------------------------------------------
 
     def new_session(
@@ -380,6 +629,12 @@ class ProtocolServer:
             loopback=loopback,
             replay_window=self.limits.replay_window,
         )
+        session._replay_store = self._replays
+        if self.limits.hello_timeout_ms > 0:
+            session.hello_deadline_ms = self._now() + self.limits.hello_timeout_ms
+        existing = self._replays.get(session.id)
+        if existing is not None:
+            session._seq = existing.buffer.last_seq
         self._sessions.add(session)
         return session
 
@@ -399,6 +654,12 @@ class ProtocolServer:
             session.authenticated = True
             session.token = record
             session.scopes = record.scopes
+            session.principal = self._principal_for(session, record)
+            self._replays.bind(
+                session.id,
+                session.principal,
+                replay_window=session.replay_window,
+            )
             session.send_event("core.pairing.approved", {"device_token": record.token})
         return record
 
@@ -422,6 +683,7 @@ class ProtocolServer:
                 continue
             session.authenticated = False
             session.token = None
+            session.principal = None
             session.scopes = frozenset()
             session.send_event(
                 "core.error",
@@ -437,6 +699,17 @@ class ProtocolServer:
 
     async def process(self, session: Session, text: str) -> list[dict[str, Any]]:
         """Process one request frame and return frames to send."""
+        limit = session.limits.max_frame_bytes
+        if limit > 0 and len(text.rstrip("\r\n").encode("utf-8")) > limit:
+            session.close_code = CLOSE_TOO_LARGE
+            return session.drain()
+        if (
+            not session.hello_received
+            and session.hello_deadline_ms is not None
+            and self._now() >= session.hello_deadline_ms
+        ):
+            session.close_code = CLOSE_HELLO_TIMEOUT
+            return session.drain()
         try:
             frame = parse_request(text)
         except ProtocolError as exc:
@@ -479,6 +752,19 @@ class ProtocolServer:
             )
             return session.drain()
 
+        limit = session.limits.max_inflight
+        if limit > 0 and session.inflight >= limit:
+            session.send(
+                error_response(
+                    frame.id,
+                    ERROR_RATE_LIMITED,
+                    "too many in-flight requests",
+                    {"max_inflight": limit},
+                    retryable=True,
+                )
+            )
+            return session.drain()
+
         handler = self._requests.get(frame.type)
         if handler is None:
             session.send(
@@ -490,38 +776,44 @@ class ProtocolServer:
             )
             return session.drain()
 
+        session.inflight += 1
+        token = _CURRENT_SESSION.set(session)
         try:
-            result = handler(session, frame.params)
-            if inspect.isawaitable(result):
-                result = await result
-        except ProtocolError as exc:
-            session.send(error_response_from(frame.id, exc))
-            return session.drain()
-        except Exception as exc:
-            log.exception("request %s failed", frame.type)
-            session.send(
-                error_response(
-                    frame.id,
-                    ERROR_INTERNAL,
-                    f"{type(exc).__name__}: {exc}",
+            try:
+                result = handler(session, frame.params)
+                if inspect.isawaitable(result):
+                    result = await result
+            except ProtocolError as exc:
+                session.send(error_response_from(frame.id, exc))
+                return session.drain()
+            except Exception as exc:
+                log.exception("request %s failed", frame.type)
+                session.send(
+                    error_response(
+                        frame.id,
+                        ERROR_INTERNAL,
+                        f"{type(exc).__name__}: {exc}",
+                    )
                 )
-            )
-            return session.drain()
+                return session.drain()
 
-        if result is None:
-            result = {}
-        if not isinstance(result, Mapping):
-            session.send(
-                error_response(
-                    frame.id,
-                    ERROR_INTERNAL,
-                    "handler returned a non-object result",
+            if result is None:
+                result = {}
+            if not isinstance(result, Mapping):
+                session.send(
+                    error_response(
+                        frame.id,
+                        ERROR_INTERNAL,
+                        "handler returned a non-object result",
+                    )
                 )
-            )
-            return session.drain()
+                return session.drain()
 
-        session.send(success_response(frame.id, result))
-        return session.drain()
+            session.send(success_response(frame.id, result))
+            return session.drain()
+        finally:
+            session.inflight -= 1
+            _CURRENT_SESSION.reset(token)
 
     # -- core handlers --------------------------------------------------------
 
@@ -598,6 +890,7 @@ class ProtocolServer:
             session.pending_code = challenge.code
             session.authenticated = False
             session.token = None
+            session.principal = None
             session.scopes = frozenset()
             pairing = {"code": challenge.code, "expires_at": challenge.expires_at}
             reason = reason or "missing"
@@ -606,6 +899,13 @@ class ProtocolServer:
             session.authenticated = True
             session.token = record
             session.scopes = record.scopes
+            session.principal = self._principal_for(session, record)
+            session.replay_window = limits.replay_window
+            self._replays.bind(
+                session.id,
+                session.principal,
+                replay_window=session.replay_window,
+            )
             reason = None
 
         session.hello_received = True
@@ -640,33 +940,98 @@ class ProtocolServer:
             return self.products.get(product) or self.products.get("*")
         return self.products.get("*")
 
+    @staticmethod
+    def _principal_for(session: Session, record: DeviceToken) -> str:
+        if session.loopback and record.device == f"loopback:{session.remote}":
+            return f"loopback:{session.remote}"
+        return f"token:{record.token}"
+
     def _ping(self, _session: Session, params: Mapping[str, Any]) -> dict[str, int]:
         ts = params.get("ts")
         if isinstance(ts, bool) or not isinstance(ts, int):
             ts = self._now()
         return {"ts": ts, "server_time": self._now()}
 
-    def _cancel(self, _session: Session, params: Mapping[str, Any]) -> dict[str, bool]:
+    def _cancel(self, session: Session, params: Mapping[str, Any]) -> dict[str, bool]:
         request_id = params.get("request_id") or params.get("turn_id")
         if not isinstance(request_id, str) or not request_id.strip():
             raise ProtocolError(
                 ERROR_BAD_REQUEST, "request_id or turn_id is required"
             )
-        return {"cancelled": self.cancel(request_id.strip())}
+        return {"cancelled": self.cancel(request_id.strip(), session=session)}
 
     def _resume(self, session: Session, params: Mapping[str, Any]) -> dict[str, Any]:
-        session_id = params.get("session_id")
-        if not isinstance(session_id, str) or not session_id.strip():
+        raw_session_id = params.get("session_id")
+        if not isinstance(raw_session_id, str) or not raw_session_id.strip():
             raise ProtocolError(ERROR_BAD_REQUEST, "session_id is required")
+        session_id = raw_session_id.strip()
         last_seq = params.get("last_seq", 0)
         if isinstance(last_seq, bool) or not isinstance(last_seq, int) or last_seq < 0:
             raise ProtocolError(ERROR_BAD_REQUEST, "last_seq must be a non-negative integer")
-        events, truncated = session.replay.since(last_seq)
+
+        if session_id == session.id:
+            entry = self._replays.get(session_id)
+            if entry is None:
+                self._replays.bind(
+                    session_id,
+                    session.principal,
+                    replay_window=session.replay_window,
+                )
+                entry = self._replays.get(session_id)
+            if (
+                entry is not None
+                and entry.owner is not None
+                and entry.owner != session.principal
+            ):
+                raise ProtocolError(
+                    ERROR_UNAUTHORIZED, "session belongs to another client"
+                )
+            if entry is not None and entry.owner is None:
+                self._replays.bind(
+                    session_id,
+                    session.principal,
+                    replay_window=session.replay_window,
+                )
+        else:
+            entry = self._replays.get(session_id)
+            if entry is None:
+                return {"replayed": 0, "last_seq": 0, "truncated": True}
+            if entry.owner != session.principal:
+                if entry.owner is not None or session.principal is None:
+                    raise ProtocolError(
+                        ERROR_UNAUTHORIZED, "session belongs to another client"
+                    )
+                if not self._replays.bind(
+                    session_id,
+                    session.principal,
+                    replay_window=session.replay_window,
+                ):
+                    raise ProtocolError(
+                        ERROR_UNAUTHORIZED, "session belongs to another client"
+                    )
+            for other in list(self._sessions):
+                if other is session or other.id != session_id:
+                    continue
+                if other.principal != session.principal:
+                    raise ProtocolError(
+                        ERROR_UNAUTHORIZED, "session belongs to another client"
+                    )
+                self._events.drop_session(other)
+                other.id = uuid.uuid4().hex
+                other._seq = 0
+            previous_id = session.id
+            session.id = session_id
+            session._seq = max(session._seq, entry.buffer.last_seq)
+            self._replays.discard(previous_id)
+
+        assert entry is not None
+        events, truncated = entry.buffer.since(last_seq)
+        session._seq = max(session._seq, entry.buffer.last_seq)
         for event in events:
             session.send(event)
         return {
             "replayed": len(events),
-            "last_seq": session.replay.last_seq,
+            "last_seq": entry.buffer.last_seq,
             "truncated": truncated,
         }
 
@@ -887,4 +1252,5 @@ __all__ = [
     "ReplayBuffer",
     "ServerInfo",
     "Session",
+    "SessionReplayStore",
 ]

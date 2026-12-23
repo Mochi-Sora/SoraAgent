@@ -140,6 +140,7 @@ class Agent:
         should_stop: Callable[[], bool] | None = None,
     ) -> None:
         self.provider = provider
+        self._base_provider = provider
         self.registry = registry or ToolRegistry()
         if self.registry.has(FIND_TOOLS_NAME):
             raise ValueError(
@@ -239,7 +240,7 @@ class Agent:
                 continue
             child_registry.add(tool)
         child = Agent(
-            provider=self.provider,
+            provider=self._base_provider,
             registry=child_registry,
             approval=self.approval,
             memory=False,

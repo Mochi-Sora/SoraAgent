@@ -14,7 +14,7 @@ from ..base import BaseChannel
 from ..bus import MessageBus
 from ..types import InboundMessage, OutboundMessage
 from .config import TelegramConfig
-from .transport import TelegramTransport, UrllibTelegramTransport
+from .transport import TelegramError, TelegramTransport, UrllibTelegramTransport
 
 _IDLE_DELAY = 0.05
 _MAX_BACKOFF = 30.0
@@ -105,16 +105,37 @@ class TelegramChannel(BaseChannel):
         chunks = split_text(msg.content, self.config.max_message_chars)
         markup = _approval_markup(msg)
         thread_id = msg.metadata.get("message_thread_id")
+        parse_mode = self.config.parse_mode
         for index, chunk in enumerate(chunks):
-            await asyncio.to_thread(
-                self.transport.send_message,
-                msg.chat_id,
-                chunk,
-                reply_to=msg.reply_to if index == 0 else None,
-                parse_mode=self.config.parse_mode,
-                reply_markup=markup if index == 0 else None,
-                message_thread_id=thread_id,
-            )
+            reply_to = msg.reply_to if index == 0 else None
+            reply_markup = markup if index == 0 else None
+            try:
+                await asyncio.to_thread(
+                    self.transport.send_message,
+                    msg.chat_id,
+                    chunk,
+                    reply_to=reply_to,
+                    parse_mode=parse_mode,
+                    reply_markup=reply_markup,
+                    message_thread_id=thread_id,
+                )
+            except TelegramError as exc:
+                if not parse_mode or not _is_parse_mode_error(exc):
+                    raise
+                self.log.warning(
+                    "telegram rejected %s markup; retrying as plain text: %s",
+                    parse_mode,
+                    exc,
+                )
+                await asyncio.to_thread(
+                    self.transport.send_message,
+                    msg.chat_id,
+                    chunk,
+                    reply_to=reply_to,
+                    parse_mode=None,
+                    reply_markup=reply_markup,
+                    message_thread_id=thread_id,
+                )
 
     async def send_typing(self, inbound: InboundMessage) -> None:
         if not getattr(self.config, "typing", True):
@@ -490,6 +511,11 @@ def _kind_from_mime(mime: str, filename: str) -> str:
     if value.startswith("video/"):
         return "video"
     return "document"
+
+
+def _is_parse_mode_error(exc: Exception) -> bool:
+    message = str(exc).lower()
+    return "http 400" in message or "can't parse entities" in message
 
 
 def _int_value(value: Any) -> int:

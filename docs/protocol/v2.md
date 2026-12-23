@@ -144,6 +144,9 @@ The first client frame MUST be `core.hello`. Before a successful hello, every
 request except `core.ping` fails with `core.not_paired`.
 
 If no hello arrives within the hello timeout, the server closes with `4408`.
+The timeout uses the server-wide `hello_timeout_ms`, because a product profile
+is only selected by `core.hello`. After hello, the connection may stay idle for
+as long as the transport allows.
 
 ### 6.2 `core.hello`
 
@@ -155,7 +158,7 @@ Request:
   "id": "h-1",
   "type": "core.hello",
   "params": {
-    "client": {"name": "SoraDesk", "product": "soradesk", "version": "0.3.0", "platform": "macos"},
+    "client": {"name": "SoraDesk", "product": "soradesk", "version": "0.3.1", "platform": "macos"},
     "protocol": {"min": 2, "max": 2},
     "capabilities": ["chat.streaming", "specialists"],
     "auth": {"token": null}
@@ -171,7 +174,7 @@ Result:
   "id": "h-1",
   "ok": true,
   "result": {
-    "server": {"name": "SoraAgent", "version": "0.5.4", "adapter": "sora-desktop", "adapter_version": "0.3.0"},
+    "server": {"name": "SoraAgent", "version": "0.5.5", "adapter": "sora-desktop", "adapter_version": "0.3.1"},
     "protocol": 2,
     "namespaces": ["core", "chat", "sessions", "memory", "calendar", "media", "specialists", "events"],
     "capabilities": ["chat.streaming", "specialists", "core.update"],
@@ -263,8 +266,8 @@ Rules:
 |---|---|---|---|
 | `core.hello` | request | Stable | See §6.2 |
 | `core.ping` | request | Stable | `{ts}` → `{ts, server_time}` |
-| `core.cancel` | request | Stable | Cancel a request or turn |
-| `core.resume` | request | Stable | Replay after reconnect |
+| `core.cancel` | request | Stable | Cancel a request or turn owned by the caller (or via `admin`) |
+| `core.resume` | request | Stable | Replay after reconnect for the same session principal |
 | `core.update` | request | Stable | Requires `update` scope |
 | `core.pairing.approved` | event | Stable | `{device_token}` |
 | `core.pairing.denied` | event | Stable | `{reason?}` |
@@ -273,6 +276,15 @@ Rules:
 
 The `core.cancel`, `core.resume`, `core.update`, and `core.updated` payloads are
 implemented in the v2 core.
+
+- Cancellers are associated with the session that registered them (or its
+  device principal). Another connection may cancel them only when it matches
+  the owner or holds the `admin` scope.
+- Replay buffers live in a server-level store keyed by `session_id`, so a new
+  connection authenticated as the same principal may resume the session after
+  reconnect. Replay requires ownership of the stored session: a different
+  principal gets `core.unauthorized`. Unknown or expired sessions replay
+  nothing and return `truncated: true` so the client performs a full refresh.
 
 ---
 
@@ -505,9 +517,19 @@ and rotation remain open.
 | `replay_window` | Number of events retained for resume |
 | `hello_timeout_ms` | Time allowed for `core.hello` |
 
-- Limits are advertised in `core.hello`.
-- Oversize transport frames close with `1009`.
-- `max_inflight` excess returns `core.rate_limited`.
+- Limits are advertised in `core.hello` and enforced by the server and its
+  transports.
+- Inbound frames larger than `max_frame_bytes` (measured as UTF-8 bytes) close
+  with `1009`. The Unix and WebSocket transports configure their read limits
+  from the server's limits; product profiles may lower or raise the per-session
+  limit enforced by the server.
+- `max_inflight` bounds concurrent requests per connection. Excess requests
+  return `core.rate_limited` with `retryable: true`.
+- `hello_timeout_ms` closes unauthenticated connections that do not send
+  `core.hello` in time with `4408`.
+- `replay_window` bounds the per-session events retained by `core.resume`; the
+  server replay store also expires idle sessions and caps the number of
+  retained sessions.
 - Backpressure and per-stream flow control are an **open item**.
 
 ---
@@ -517,9 +539,12 @@ and rotation remain open.
 - Each turn has a `turn_id`.
 - Each stream has a monotonically increasing `seq`.
 - Each stream ends with exactly one terminal event.
-- `core.resume` replays missed events from the bounded buffer.
+- `core.resume` replays missed events from the server-level bounded buffer for
+  `session_id`, continuing the session sequence on the resuming connection.
+- The resuming connection must be authenticated as the same principal (same
+  device token, or loopback trust for the same remote).
 - Mutating requests MAY carry `idempotency_key` for safe retries.
-- A replay gap forces a full refresh.
+- A replay gap (`truncated: true`) forces a full refresh.
 
 Replay buffer bounds and gap signaling are implemented in the v2 core.
 Snapshot markers remain open.

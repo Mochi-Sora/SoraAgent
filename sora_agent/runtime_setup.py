@@ -18,11 +18,12 @@ from .model_catalog import (
     base_env,
     default_base_url,
     default_model,
+    is_provider_kind,
     key_env,
     model_env,
     provider_info,
 )
-from .providers import default_provider
+from .providers import ProviderConfigError, default_provider
 from .settings import (
     FileSettings,
     MemorySettings,
@@ -89,6 +90,26 @@ def provider_kind(settings: Settings) -> str:
     return (settings.provider.kind or "mock").lower()
 
 
+def _catalog_kind(kind: str) -> str:
+    return {
+        "azure": "openai",
+        "ds": "deepseek",
+        "dashscope": "qwen",
+    }.get(kind, kind)
+
+
+def effective_model(settings: Settings) -> str:
+    """Return the model id after environment/provider overrides."""
+    resolved_kind = provider_kind(settings)
+    catalog_kind = _catalog_kind(resolved_kind)
+    same_as_config = resolved_kind == (settings.provider.kind or "").lower()
+    return (
+        os.getenv(model_env(catalog_kind), "").strip()
+        or (settings.provider.model if same_as_config else "")
+        or default_model(catalog_kind)
+    )
+
+
 def build_provider(
     settings: Settings,
     secrets: Mapping[str, str] | None = None,
@@ -106,13 +127,7 @@ def build_provider(
     resolved_kind = (kind or env_kind or settings.provider.kind or "mock").lower()
     same_as_config = resolved_kind == (settings.provider.kind or "").lower()
 
-    catalog_kind = resolved_kind
-    if resolved_kind in {"azure"}:
-        catalog_kind = "openai"
-    elif resolved_kind in {"ds"}:
-        catalog_kind = "deepseek"
-    elif resolved_kind in {"dashscope"}:
-        catalog_kind = "qwen"
+    catalog_kind = _catalog_kind(resolved_kind)
 
     resolved_model = (
         model
@@ -153,6 +168,11 @@ def build_provider(
 
     if resolved_kind in {"mock", "demo"}:
         return default_provider("mock", timeout=resolved_timeout)
+    if not is_provider_kind(resolved_kind):
+        raise ProviderConfigError(
+            f"unknown provider kind: {resolved_kind!r} "
+            "(set provider.kind or SORA_PROVIDER to a supported provider)"
+        )
     return default_provider(
         resolved_kind,
         timeout=resolved_timeout,
@@ -367,7 +387,7 @@ def build_memory(
     wake_base_url = ""
     wake_api_key = ""
     if memory.wake and provider in _OPENAI_COMPATIBLE:
-        wake_model = settings.provider.model
+        wake_model = effective_model(settings)
         wake_base_url = openai_compatible_base(settings) or ""
         wake_api_key = resolve_api_key(settings, secrets)
 
@@ -459,6 +479,7 @@ def _default_vision_model(kind: str, model: str) -> str | None:
         "qwen3.8-max",
         "qwen3.7-plus",
         "qwen3.8-omni-flash",
+        "qwen3-vl-plus",
     }:
         return model
     return None

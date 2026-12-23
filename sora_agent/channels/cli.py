@@ -37,7 +37,6 @@ from ..runtime_setup import (
     context_window,
     feature_enabled,
     load_runtime,
-    memory_enabled,
     quality_enabled,
     state_root_path,
     streaming_enabled,
@@ -117,17 +116,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"sora-gateway: identity disabled: {exc}", file=sys.stderr)
         identity = None
 
-    memory_on = (
-        args.memory
-        if args.memory is not None
-        else memory_enabled(settings)
-    )
     memory = None
-    if memory_on:
-        try:
-            memory = build_memory(settings, identity, secrets)
-        except Exception as exc:  # noqa: BLE001 - memory is optional
-            print(f"sora-gateway: memory disabled: {exc}", file=sys.stderr)
+    try:
+        memory = build_memory(settings, identity, secrets)
+    except Exception as exc:  # noqa: BLE001 - memory is optional
+        print(f"sora-gateway: memory disabled: {exc}", file=sys.stderr)
 
     sessions = None if args.no_sessions else build_sessions(settings)
     try:
@@ -305,6 +298,9 @@ async def _serve(
         secrets,
         memory=memory,
         approval=gate,
+        max_tool_result_chars=settings.limits.max_tool_result_chars,
+        tool_timeout=settings.limits.tool_timeout,
+        provider_retries=settings.limits.provider_retries,
         redactor=getattr(identity, "redact_for_memory", None),
     )
     loop = asyncio.get_running_loop()

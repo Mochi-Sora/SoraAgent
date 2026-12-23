@@ -18,7 +18,6 @@ _IDENTITY_REQUEST_RE = re.compile(
     r"\bremember\s+(?:me|this\s+about\s+me|my\b|that\s+my\b)"
     r"|\bmy\s+name\s+is\b"
     r"|\bcall\s+me\b"
-    r"|\bi(?:'m|\s+am)\b"
     r"|\bi\s+(?:live|work|like|prefer|love|hate)\b"
     r"|\b(?:update|save|change|edit|add\s+to|remove\s+from)\b.{0,60}"
     r"\b(?:user|profile|identity|soul|persona)\b"
@@ -26,7 +25,8 @@ _IDENTITY_REQUEST_RE = re.compile(
     r")"
 )
 _STATE_REQUEST_RE = re.compile(
-    r"(?is)(?:\b(?:update|save|write|set)\b.{0,40}\bstate\b|\bstate\s*:)"
+    r"(?is)(?:\b(?:update|save|write|set)\b.{0,40}\bstate\b"
+    r"|\bstate\s*(?:update|change)\b)"
 )
 _UNTRUSTED_PREFIX = "<untrusted"
 
@@ -82,6 +82,8 @@ def identity_edit_allowed(messages: Sequence[Any]) -> bool:
     last = _last_user_index(messages)
     if last is None:
         return False
+    if _has_untrusted_or_tool([messages[last]]):
+        return False
     if _IDENTITY_REQUEST_RE.search(_content(messages[last])):
         return True
     return not _has_untrusted_or_tool(_current_turn(messages, last))
@@ -91,6 +93,8 @@ def state_edit_allowed(messages: Sequence[Any]) -> bool:
     """Whether a model-emitted session-state edit may be applied."""
     last = _last_user_index(messages)
     if last is None:
+        return False
+    if _has_untrusted_or_tool([messages[last]]):
         return False
     if _STATE_REQUEST_RE.search(_content(messages[last])):
         return True

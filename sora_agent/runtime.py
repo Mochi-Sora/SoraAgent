@@ -85,6 +85,7 @@ class AgentRuntime:
             max_result_chars=request.max_result_chars,
             after_execute=request.after_execute,
             tool_timeout=request.tool_timeout,
+            allowed_names=gate.visible_names,
         )
 
         result = Runner(request.provider, executor).run(

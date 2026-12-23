@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from types import SimpleNamespace
 
 import pytest
 
+from sora_agent.channels.approval import ApprovalBroker
 from sora_agent.channels.bus import MessageBus
 from sora_agent.channels.teams.config import TeamsConfig, from_settings
 from sora_agent.channels.teams.runtime import TeamsChannel, parse_activity
@@ -197,6 +199,46 @@ def test_ingest_publishes_allowed_messages_once():
 
     message = asyncio.run(scenario())
     assert message.content == "hello"
+
+
+def test_approval_prompt_keeps_the_teams_service_url():
+    async def scenario():
+        bus = MessageBus()
+        broker = ApprovalBroker(bus, timeout=5.0)
+        broker.bind(asyncio.get_running_loop())
+        transport = FakeTransport()
+        channel = TeamsChannel(_config(), bus, transport=transport)
+        inbound = parse_activity(_activity(), "app")
+        assert inbound is not None
+        gate = broker.gate(inbound)
+        approved: list[bool] = []
+        worker = threading.Thread(
+            target=lambda: approved.append(gate.request("cancel_order", "PO-1"))
+        )
+        worker.start()
+        prompt = await asyncio.wait_for(bus.next_outbound(), 2)
+        await channel.send(prompt)
+        consumed = broker.consume(
+            InboundMessage(
+                "teams",
+                "u1",
+                "c1",
+                "approve",
+                metadata={"approval_id": prompt.metadata["approval_id"]},
+            )
+        )
+        deadline = asyncio.get_running_loop().time() + 2
+        while worker.is_alive() and asyncio.get_running_loop().time() < deadline:
+            await asyncio.sleep(0.01)
+        worker.join(0)
+        return prompt, transport, consumed, approved
+
+    prompt, transport, consumed, approved = asyncio.run(scenario())
+    assert prompt.metadata["service_url"] == "https://smba.example"
+    assert transport.sent[0][0] == "https://smba.example"
+    assert transport.sent[0][1] == "c1"
+    assert consumed is True
+    assert approved == [True]
 
 
 def test_send_and_typing_use_activity_metadata():

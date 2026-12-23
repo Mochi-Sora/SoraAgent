@@ -194,9 +194,19 @@ def _fetch(url: str, timeout: float) -> bytes:
 def _latest_release(repo: str, timeout: float) -> str | None:
     url = f"https://api.github.com/repos/{repo}/releases/latest"
     try:
-        data = json.loads(_fetch(url, timeout).decode("utf-8"))
-    except (OSError, TimeoutError, urllib.error.URLError, ValueError):
-        return None
+        payload = _fetch(url, timeout)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return None
+        raise UpdateError(
+            f"could not check the latest release (HTTP {exc.code})"
+        ) from exc
+    except (OSError, TimeoutError, urllib.error.URLError) as exc:
+        raise UpdateError(f"could not check the latest release: {exc}") from exc
+    try:
+        data = json.loads(payload.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise UpdateError("GitHub returned invalid release metadata") from exc
     tag = data.get("tag_name") if isinstance(data, dict) else None
     if not tag:
         return None
@@ -218,6 +228,11 @@ def _resolve_target(
         return Target("refs/heads/main", "main (no release found)")
     if folded in {"main", "master"}:
         return Target(f"refs/heads/{folded}", folded)
+    for prefix in ("refs/heads/", "heads/"):
+        if value.startswith(prefix):
+            branch = value[len(prefix) :].strip("/")
+            if branch:
+                return Target(f"refs/heads/{branch}", branch)
     tag = value if value.lower().startswith("v") else f"v{value}"
     return Target(f"refs/tags/{tag}", tag, release=True)
 
@@ -296,20 +311,41 @@ def _commits_behind(checkout: Path, branch: str) -> int:
         raise UpdateError("git returned an invalid commit count") from exc
 
 
+def _remote_source(repo: str) -> str:
+    value = str(repo or "").strip()
+    if not value:
+        return "origin"
+    if value.startswith(("http://", "https://", "git@", "ssh://")):
+        return value
+    return f"https://github.com/{value}.git"
+
+
 def _update_checkout(
     info: InstallInfo, version: str, extras: Sequence[str], repo: str
 ) -> None:
     checkout = info.checkout
     assert checkout is not None
     _ensure_clean(checkout)
+    source = _remote_source(repo)
 
     if version.strip().lower() in {"latest", "main", "master"}:
         branch = _checkout_branch(checkout)
-        _git_output(checkout, "pull", "--ff-only", "origin", branch)
+        _git_output(checkout, "pull", "--ff-only", source, branch)
     else:
         target = _resolve_target(version, repo)
-        _git_output(checkout, "fetch", "--quiet", "--tags", "origin")
-        _git_output(checkout, "checkout", target.label)
+        _git_output(checkout, "fetch", "--quiet", "--tags", source)
+        if target.ref.startswith("refs/heads/"):
+            branch = target.label
+            _git_output(
+                checkout,
+                "fetch",
+                "--quiet",
+                source,
+                f"refs/heads/{branch}",
+            )
+            _git_output(checkout, "checkout", "-B", branch, "FETCH_HEAD")
+        else:
+            _git_output(checkout, "checkout", target.label)
 
     _install_source(checkout, extras, editable=info.editable)
 
@@ -319,7 +355,17 @@ def _check_checkout(info: InstallInfo, version: str, repo: str) -> tuple[bool, s
     assert checkout is not None
     if version.strip().lower() not in {"latest", "main", "master"}:
         target = _resolve_target(version, repo)
-        return True, f"{target.label} is requested explicitly."
+        if target.release:
+            if _normalize_version(target.label) == _normalize_version(info.version):
+                return False, f"Already up to date at {target.label}."
+            return True, f"{target.label} is available (installed v{info.version})."
+        branch = _checkout_branch(checkout)
+        if branch != target.label:
+            return True, f"{target.label} is requested explicitly."
+        behind = _commits_behind(checkout, target.label)
+        if behind == 0:
+            return False, f"Already up to date with origin/{target.label}."
+        return True, f"{behind} commit(s) behind origin/{target.label}."
     branch = _checkout_branch(checkout)
     behind = _commits_behind(checkout, branch)
     if behind == 0:
@@ -516,7 +562,8 @@ def run_update(
     repo: str | None = None,
     timeout: float = DEFAULT_TIMEOUT,
 ) -> int:
-    repository = (repo or os.getenv("SORA_REPO", "") or DEFAULT_REPO).strip()
+    repo_override = (repo or os.getenv("SORA_REPO", "") or "").strip()
+    repository = repo_override or DEFAULT_REPO
     info = _detect_install()
     selected_extras = _parse_extras(extras)
 
@@ -544,7 +591,7 @@ def run_update(
 
     if check:
         if info.checkout is not None:
-            available, message = _check_checkout(info, version, repository)
+            available, message = _check_checkout(info, version, repo_override)
         else:
             available, message = _check_archive(info, target)
         if available:
@@ -555,7 +602,7 @@ def run_update(
 
     ui.info(f"Updating from {target.label}...")
     if info.checkout is not None:
-        _update_checkout(info, version, selected_extras, repository)
+        _update_checkout(info, version, selected_extras, repo_override)
     else:
         _install_archive(repository, target, selected_extras, timeout)
 

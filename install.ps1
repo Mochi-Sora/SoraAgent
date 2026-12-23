@@ -89,9 +89,9 @@
                 if (-not $inline) { $i++ }
                 break
             }
-            '^(--?no-setup)$' { $NoSetup = $true; break }
-            '^(--?with-bridge)$' { $Bridge = "install"; break }
-            '^(--?no-bridge)$' { $Bridge = "skip"; break }
+            '^(--?no-setup|--?NoSetup)$' { $NoSetup = $true; break }
+            '^(--?with-bridge|--?WithBridge)$' { $Bridge = "install"; break }
+            '^(--?no-bridge|--?NoBridge)$' { $Bridge = "skip"; break }
             '^(--?source)$' {
                 $Source = Get-OptionValue -Option $option -InlineValue $inline -Index $i -Arguments $argList
                 if (-not $inline) { $i++ }
@@ -108,7 +108,7 @@
                 break
             }
             '^(--?nopath|--no-path)$' { $NoPath = $true; break }
-            '^(--?no-deps)$' { $InstallDeps = $false; break }
+            '^(--?no-deps|--?NoDeps)$' { $InstallDeps = $false; break }
             '^(--?uninstall)$' { $Uninstall = $true; break }
             '^(--?purge)$' { $Purge = $true; break }
             '^(--?help|-h)$' { $Help = $true; break }
@@ -188,6 +188,26 @@ Examples:
 "@ | Write-Host
     }
 
+    function Test-ManagedWrapper([string]$Path, [string]$Name) {
+        if (-not (Test-Path $Path)) { return $false }
+        $content = Get-Content -Raw $Path -ErrorAction SilentlyContinue
+        if (-not $content) { return $false }
+        return (
+            $content -match 'managed by sora-agent installer' -or
+            $content -match [regex]::Escape($InstallDir) -or
+            $content -match [regex]::Escape("venv\Scripts\$Name.exe")
+        )
+    }
+
+    function Remove-ManagedWrapper([string]$Path, [string]$Name) {
+        if (-not (Test-Path $Path)) { return }
+        if (Test-ManagedWrapper -Path $Path -Name $Name) {
+            Remove-Item -Force $Path
+        } else {
+            Write-Warn "leaving $Path; it was not created by this installer"
+        }
+    }
+
     function Remove-FromUserPath([string]$Directory) {
         $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
         if (-not $userPath) { return }
@@ -200,27 +220,24 @@ Examples:
     }
 
     function Uninstall-SoraAgent {
-        foreach ($name in @("sora", "sora-gateway", "sora-memory")) {
+        foreach ($name in @("sora", "sora-gateway", "sora-memory", "sora-desktop")) {
             foreach ($suffix in @(".cmd", ".ps1", ".bat")) {
-                $path = Join-Path $BinDir ($name + $suffix)
-                if (-not (Test-Path $path)) { continue }
-                $content = Get-Content -Raw $path -ErrorAction SilentlyContinue
-                $managed = $content -and (
-                    $content -match 'managed by sora-agent installer' -or
-                    $content -match [regex]::Escape($InstallDir) -or
-                    $content -match [regex]::Escape("venv\Scripts\$name.exe")
-                )
-                if ($managed) {
-                    Remove-Item -Force $path
-                } else {
-                    Write-Warn "leaving $path; it was not created by this installer"
+                Remove-ManagedWrapper -Path (Join-Path $BinDir ($name + $suffix)) -Name $name
+            }
+        }
+        if ($HOME) {
+            $localBin = Join-Path $HOME ".local\bin"
+            if ($localBin.TrimEnd("\") -ne $BinDir.TrimEnd("\")) {
+                foreach ($suffix in @(".cmd", ".ps1", ".bat")) {
+                    Remove-ManagedWrapper -Path (Join-Path $localBin ("sora-desktop" + $suffix)) -Name "sora-desktop"
                 }
             }
         }
 
         if (Test-Path $InstallDir) {
             $venvConfig = Join-Path $InstallDir "venv\pyvenv.cfg"
-            if (Test-Path $venvConfig) {
+            $runtimeMarker = Join-Path $InstallDir ".sora-agent-runtime"
+            if ((Test-Path $venvConfig) -or (Test-Path $runtimeMarker)) {
                 Write-Info "Removing $InstallDir"
                 Remove-Item -Recurse -Force $InstallDir
             } else {
@@ -517,7 +534,18 @@ Examples:
         $exe = Join-Path $venvDir "Scripts\$name.exe"
         if (-not (Test-Path $exe)) { throw "installation completed but $name.exe is missing" }
         $cmd = Join-Path $BinDir "$name.cmd"
-        if (Test-Path $cmd) { Remove-Item -Force $cmd }
+        if (Test-Path $cmd) {
+            if (Test-ManagedWrapper -Path $cmd -Name $name) {
+                Remove-Item -Force $cmd
+            } else {
+                $backup = "$cmd.sora-agent-backup"
+                if (Test-Path $backup) {
+                    throw "$cmd was not created by this installer and $backup already exists; move it aside and re-run"
+                }
+                Write-Warn "backing up existing $cmd to $backup"
+                Move-Item -Force $cmd $backup
+            }
+        }
         if ($useRelativePaths) {
             $target = "%~dp0..\venv\Scripts\$name.exe"
             Set-Content -Path $cmd -Value @("@echo off", "rem managed by sora-agent installer", "`"$target`" %*") -Encoding ASCII
@@ -538,8 +566,16 @@ Examples:
         }
     }
 
-    & $venvPython -m sora_agent.cli --version 2>$null | Out-Null
-    if ($LASTEXITCODE -ne 0) { Write-Warn "sora did not start correctly" }
+    $extrasList = @()
+    if ($Extras -and $Extras -ne "none") {
+        $extrasList = @($Extras -split "," | ForEach-Object { $_.Trim() })
+    }
+    $cliInstalled = $extrasList -contains "cli"
+
+    if ($cliInstalled) {
+        & $venvPython -m sora_agent.cli --version 2>$null | Out-Null
+        if ($LASTEXITCODE -ne 0) { Write-Warn "sora did not start correctly" }
+    }
     & $venvPython -m sora_agent.channels --help 2>$null | Out-Null
     if ($LASTEXITCODE -ne 0) { Write-Warn "sora-gateway did not start correctly" }
     & $venvPython -m sora_agent.memory --help 2>$null | Out-Null
@@ -550,12 +586,6 @@ Examples:
     Write-Host ""
     Write-Host "Install root: $InstallDir"
     Write-Host "Commands:     $BinDir"
-
-    $extrasList = @()
-    if ($Extras -and $Extras -ne "none") {
-        $extrasList = @($Extras -split "," | ForEach-Object { $_.Trim() })
-    }
-    $cliInstalled = $extrasList -contains "cli"
     if (-not $NoSetup -and $cliInstalled) {
         if (-not $ModeExplicit -and (Test-Path (Join-Path $HOME ".sora_agent/config.json"))) {
             Write-Host ""
@@ -591,6 +621,7 @@ Examples:
                 Write-Host "Starting $Mode setup..."
                 Write-Host ""
                 if ($Bridge) { $env:SORA_BRIDGE = $Bridge }
+                $env:SORA_BIN_DIR = $BinDir
                 & $venvPython -m sora_agent.cli setup --mode $Mode
                 if ($LASTEXITCODE -ne 0) {
                     Write-Warn "setup did not finish; run: sora setup --mode $Mode"

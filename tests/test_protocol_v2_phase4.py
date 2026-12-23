@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import socket
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -10,9 +11,13 @@ from typing import Any
 import pytest
 
 from sora_agent.protocol.v2 import (
+    CLOSE_HELLO_TIMEOUT,
+    CLOSE_TOO_LARGE,
     ERROR_BAD_REQUEST,
+    ERROR_RATE_LIMITED,
     ERROR_UNAUTHORIZED,
     ERROR_UNSUPPORTED,
+    SCOPE_ADMIN,
     SCOPE_CHAT,
     SCOPE_OBSERVE,
     SCOPE_PLUGINS,
@@ -29,6 +34,7 @@ from sora_agent.protocol.v2 import (
     sign_payload,
 )
 from sora_agent.protocol.v2.transports.unix import serve_unix
+from sora_agent.protocol.v2.transports.websocket import serve_websocket
 
 KEY = b"phase-4-test-trust-key"
 
@@ -43,6 +49,7 @@ def _hello(
     product: str = "test",
     request_id: str = "h-1",
     caps: list[str] | None = None,
+    token: str | None = None,
 ) -> str:
     return encode_frame(
         request_frame(
@@ -57,14 +64,14 @@ def _hello(
                 },
                 "protocol": {"min": 2, "max": 2},
                 "capabilities": caps or [],
-                "auth": {"token": None},
+                "auth": {"token": token},
             },
         )
     )
 
 
-def _request(request_id: str, request_type: str, **params: Any) -> str:
-    return encode_frame(request_frame(request_id, request_type, params))
+def _request(frame_id: str, request_type: str, **params: Any) -> str:
+    return encode_frame(request_frame(frame_id, request_type, params))
 
 
 def _response(frames: list[dict[str, Any]], request_id: str) -> dict[str, Any]:
@@ -529,3 +536,460 @@ def test_product_profile_does_not_leak_to_other_products() -> None:
     scopes = _response(frames, "h-1")["result"]["auth"]["scopes"]
     assert "admin" in scopes
     assert "chat" in scopes
+
+
+# -- protocol correctness: resume, cancel, limits -----------------------------
+
+
+def test_resume_replays_events_across_reconnect() -> None:
+    server = _server()
+    first = server.new_session(loopback=True)
+    asyncio.run(server.process(first, _hello()))
+    first.send_event("core.updated", {"phase": "one"})
+    first.send_event("core.updated", {"phase": "two"})
+    first.drain()
+    old_id = first.id
+    server.close_session(first)
+
+    second = server.new_session(loopback=True)
+    asyncio.run(server.process(second, _hello(request_id="h-2")))
+    frames = asyncio.run(
+        server.process(
+            second,
+            _request(
+                "r-1",
+                "core.resume",
+                session_id=old_id,
+                last_seq=1,
+            ),
+        )
+    )
+    replayed = _events(frames)
+    assert [event["seq"] for event in replayed] == [2]
+    assert _response(frames, "r-1")["result"] == {
+        "replayed": 1,
+        "last_seq": 2,
+        "truncated": False,
+    }
+    assert second.id == old_id
+
+    second.send_event("core.updated", {"phase": "three"})
+    second.drain()
+    frames = asyncio.run(
+        server.process(
+            second,
+            _request("r-2", "core.resume", session_id=old_id, last_seq=2),
+        )
+    )
+    assert [event["seq"] for event in _events(frames)] == [3]
+
+
+def test_resume_rejects_another_principal() -> None:
+    store = TokenStore(now=lambda: 1_000)
+    alice = store.issue("alice", {SCOPE_CHAT})
+    bob = store.issue("bob", {SCOPE_CHAT})
+    server = _server(trust_loopback=False, token_store=store)
+
+    first = server.new_session(loopback=False)
+    asyncio.run(server.process(first, _hello(token=alice.token)))
+    first.send_event("core.updated", {"phase": "one"})
+    first.drain()
+    old_id = first.id
+    server.close_session(first)
+
+    other = server.new_session(loopback=False)
+    asyncio.run(server.process(other, _hello(request_id="h-b", token=bob.token)))
+    frames = asyncio.run(
+        server.process(
+            other,
+            _request("r-1", "core.resume", session_id=old_id, last_seq=0),
+        )
+    )
+    assert _error_code(frames, "r-1") == ERROR_UNAUTHORIZED
+    assert _events(frames) == []
+
+    reconnect = server.new_session(loopback=False)
+    asyncio.run(server.process(reconnect, _hello(request_id="h-a2", token=alice.token)))
+    frames = asyncio.run(
+        server.process(
+            reconnect,
+            _request("r-2", "core.resume", session_id=old_id, last_seq=0),
+        )
+    )
+    assert [event["seq"] for event in _events(frames)] == [1]
+    assert _response(frames, "r-2")["result"]["replayed"] == 1
+
+
+def test_resume_reports_truncation_and_expiry() -> None:
+    clock = [1_000]
+    server = _server(
+        limits=Limits(replay_window=2),
+        now=lambda: clock[0],
+        replay_ttl_ms=100,
+    )
+    first = server.new_session(loopback=True)
+    asyncio.run(server.process(first, _hello()))
+    for index in range(3):
+        first.send_event("core.updated", {"phase": str(index)})
+    first.drain()
+    old_id = first.id
+    server.close_session(first)
+
+    second = server.new_session(loopback=True)
+    asyncio.run(server.process(second, _hello(request_id="h-2")))
+    frames = asyncio.run(
+        server.process(
+            second,
+            _request("r-1", "core.resume", session_id=old_id, last_seq=0),
+        )
+    )
+    assert [event["seq"] for event in _events(frames)] == [2, 3]
+    assert _response(frames, "r-1")["result"] == {
+        "replayed": 2,
+        "last_seq": 3,
+        "truncated": True,
+    }
+
+    server.close_session(second)
+    clock[0] += 101
+    third = server.new_session(loopback=True)
+    asyncio.run(server.process(third, _hello(request_id="h-3")))
+    frames = asyncio.run(
+        server.process(
+            third,
+            _request("r-2", "core.resume", session_id=old_id, last_seq=0),
+        )
+    )
+    assert _events(frames) == []
+    assert _response(frames, "r-2")["result"] == {
+        "replayed": 0,
+        "last_seq": 0,
+        "truncated": True,
+    }
+
+
+def test_cancel_is_scoped_to_owner_or_admin() -> None:
+    store = TokenStore(now=lambda: 1_000)
+    alice = store.issue("alice", {SCOPE_CHAT})
+    bob = store.issue("bob", {SCOPE_CHAT})
+    admin = store.issue("admin", {SCOPE_ADMIN})
+    server = _server(trust_loopback=False, token_store=store)
+
+    owner = server.new_session(loopback=False)
+    asyncio.run(server.process(owner, _hello(token=alice.token)))
+    other = server.new_session(loopback=False)
+    asyncio.run(server.process(other, _hello(request_id="h-b", token=bob.token)))
+    privileged = server.new_session(loopback=False)
+    asyncio.run(server.process(privileged, _hello(request_id="h-a", token=admin.token)))
+
+    calls: list[str] = []
+    server.register_canceller(
+        "r-42", lambda: calls.append("owned") or True, session=owner
+    )
+    frames = asyncio.run(
+        server.process(other, _request("c-1", "core.cancel", request_id="r-42"))
+    )
+    assert _response(frames, "c-1")["result"] == {"cancelled": False}
+    assert calls == []
+
+    frames = asyncio.run(
+        server.process(owner, _request("c-2", "core.cancel", request_id="r-42"))
+    )
+    assert _response(frames, "c-2")["result"] == {"cancelled": True}
+    assert calls == ["owned"]
+
+    server.register_canceller("r-43", lambda: calls.append("admin") or True)
+    frames = asyncio.run(
+        server.process(other, _request("c-3", "core.cancel", request_id="r-43"))
+    )
+    assert _response(frames, "c-3")["result"] == {"cancelled": False}
+    assert calls == ["owned"]
+    frames = asyncio.run(
+        server.process(privileged, _request("c-4", "core.cancel", request_id="r-43"))
+    )
+    assert _response(frames, "c-4")["result"] == {"cancelled": True}
+    assert calls == ["owned", "admin"]
+
+
+def test_cancel_handler_registration_and_concurrent_loopback_sessions() -> None:
+    server = _server()
+    owner = server.new_session(loopback=True)
+    asyncio.run(server.process(owner, _hello()))
+    other = server.new_session(loopback=True)
+    asyncio.run(server.process(other, _hello(request_id="h-2")))
+
+    calls: list[str] = []
+
+    def start_turn(session: Any, _params: Any) -> dict[str, Any]:
+        server.register_canceller(
+            "r-77", lambda: calls.append("turn") or True
+        )
+        return {"started": True}
+
+    server.register("chat.send", start_turn)
+    frames = asyncio.run(
+        server.process(owner, _request("t-1", "chat.send", text="hi"))
+    )
+    assert _response(frames, "t-1")["ok"] is True
+
+    frames = asyncio.run(
+        server.process(other, _request("c-1", "core.cancel", request_id="r-77"))
+    )
+    assert _response(frames, "c-1")["result"] == {"cancelled": False}
+    assert calls == []
+    frames = asyncio.run(
+        server.process(owner, _request("c-2", "core.cancel", request_id="r-77"))
+    )
+    assert _response(frames, "c-2")["result"] == {"cancelled": True}
+    assert calls == ["turn"]
+
+
+def test_max_inflight_returns_rate_limited() -> None:
+    async def scenario() -> None:
+        server = _server(limits=Limits(max_inflight=1))
+        session = server.new_session(loopback=True)
+        await server.process(session, _hello())
+
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def handler(_session: Any, _params: Any) -> dict[str, Any]:
+            started.set()
+            await release.wait()
+            return {"done": True}
+
+        server.register("chat.send", handler)
+        first = asyncio.create_task(
+            server.process(session, _request("c-1", "chat.send", text="one"))
+        )
+        await asyncio.wait_for(started.wait(), timeout=1)
+
+        frames = await server.process(
+            session, _request("c-2", "chat.send", text="two")
+        )
+        assert _error_code(frames, "c-2") == ERROR_RATE_LIMITED
+        assert _response(frames, "c-2")["error"]["retryable"] is True
+
+        release.set()
+        completed = await asyncio.wait_for(first, timeout=1)
+        assert _response(completed, "c-1")["ok"] is True
+
+        frames = await server.process(
+            session, _request("c-3", "chat.send", text="three")
+        )
+        assert _response(frames, "c-3")["ok"] is True
+
+    asyncio.run(scenario())
+
+
+def test_server_enforces_max_frame_bytes() -> None:
+    server = _server(limits=Limits(max_frame_bytes=1024))
+    session = server.new_session(loopback=True)
+    assert _response(
+        asyncio.run(server.process(session, _hello())), "h-1"
+    )["ok"] is True
+
+    calls: list[str] = []
+    server.register("chat.send", lambda _session, _params: calls.append("hit") or {})
+    oversized = _request("c-1", "chat.send", text="x" * 2000)
+    frames = asyncio.run(server.process(session, oversized))
+    assert frames == []
+    assert session.close_code == CLOSE_TOO_LARGE
+    assert calls == []
+
+
+def test_server_enforces_hello_timeout() -> None:
+    clock = [1_000]
+    server = _server(
+        limits=Limits(hello_timeout_ms=50),
+        now=lambda: clock[0],
+    )
+    session = server.new_session(loopback=True)
+    clock[0] += 51
+    frames = asyncio.run(server.process(session, _hello()))
+    assert frames == []
+    assert session.close_code == CLOSE_HELLO_TIMEOUT
+
+
+def test_unix_transport_enforces_max_frame_bytes() -> None:
+    async def scenario() -> None:
+        server = _server(limits=Limits(max_frame_bytes=512))
+        path = Path(tempfile.mkdtemp(prefix="sora-limit-", dir="/tmp")) / "s.sock"
+        task = asyncio.create_task(serve_unix(server, str(path), loopback=True))
+        try:
+            for _ in range(200):
+                if path.exists():
+                    break
+                await asyncio.sleep(0.01)
+            reader, writer = await asyncio.open_unix_connection(str(path))
+            try:
+                writer.write((_hello() + "\n").encode())
+                await writer.drain()
+                hello = json.loads(await reader.readline())
+                assert hello["ok"] is True
+
+                writer.write(
+                    (_request("c-1", "core.ping", ts=1, pad="x" * 2000) + "\n").encode()
+                )
+                await writer.drain()
+                data = await asyncio.wait_for(reader.readline(), timeout=2)
+                assert data == b""
+            finally:
+                writer.close()
+                with contextlib.suppress(Exception):
+                    await writer.wait_closed()
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+            path.unlink(missing_ok=True)
+            path.parent.rmdir()
+
+    asyncio.run(scenario())
+
+
+def test_unix_transport_reads_frames_larger_than_streamreader_default() -> None:
+    async def scenario() -> None:
+        server = _server()
+        path = Path(tempfile.mkdtemp(prefix="sora-large-", dir="/tmp")) / "s.sock"
+        task = asyncio.create_task(serve_unix(server, str(path), loopback=True))
+        try:
+            for _ in range(200):
+                if path.exists():
+                    break
+                await asyncio.sleep(0.01)
+            reader, writer = await asyncio.open_unix_connection(str(path))
+            try:
+                writer.write((_hello() + "\n").encode())
+                await writer.drain()
+                assert json.loads(await reader.readline())["ok"] is True
+
+                request = _request("p-1", "core.ping", ts=7, pad="x" * 100_000)
+                writer.write((request + "\n").encode())
+                await writer.drain()
+                response = json.loads(
+                    await asyncio.wait_for(reader.readline(), timeout=2)
+                )
+                assert response["ok"] is True
+                assert response["result"]["ts"] == 7
+            finally:
+                writer.close()
+                with contextlib.suppress(Exception):
+                    await writer.wait_closed()
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+            path.unlink(missing_ok=True)
+            path.parent.rmdir()
+
+    asyncio.run(scenario())
+
+
+def test_unix_transport_enforces_hello_timeout() -> None:
+    async def scenario() -> None:
+        server = _server(limits=Limits(hello_timeout_ms=100))
+        path = Path(tempfile.mkdtemp(prefix="sora-timeout-", dir="/tmp")) / "s.sock"
+        task = asyncio.create_task(serve_unix(server, str(path), loopback=True))
+        try:
+            for _ in range(200):
+                if path.exists():
+                    break
+                await asyncio.sleep(0.01)
+            reader, writer = await asyncio.open_unix_connection(str(path))
+            try:
+                data = await asyncio.wait_for(reader.readline(), timeout=2)
+                assert data == b""
+            finally:
+                writer.close()
+                with contextlib.suppress(Exception):
+                    await writer.wait_closed()
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+            path.unlink(missing_ok=True)
+            path.parent.rmdir()
+
+    asyncio.run(scenario())
+
+
+def _free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return int(probe.getsockname()[1])
+
+
+def _closed_code(exc: BaseException) -> int | None:
+    rcvd = getattr(exc, "rcvd", None)
+    value = getattr(rcvd, "code", None)
+    if isinstance(value, int):
+        return value
+    code = getattr(exc, "code", None)
+    return code if isinstance(code, int) else None
+
+
+def test_websocket_transport_enforces_limits() -> None:
+    websockets = pytest.importorskip("websockets")
+    from websockets.exceptions import ConnectionClosed
+
+    async def run_oversized() -> int | None:
+        port = _free_port()
+        server = _server(limits=Limits(max_frame_bytes=512))
+        task = asyncio.create_task(serve_websocket(server, "127.0.0.1", port))
+        try:
+            for _ in range(200):
+                try:
+                    client = await websockets.connect(f"ws://127.0.0.1:{port}")
+                    break
+                except OSError:
+                    await asyncio.sleep(0.01)
+            else:
+                raise AssertionError("websocket server did not start")
+            try:
+                await client.send(_hello())
+                assert json.loads(await client.recv())["ok"] is True
+                await client.send(
+                    _request("c-1", "core.ping", ts=1, pad="x" * 2000)
+                )
+                try:
+                    await asyncio.wait_for(client.recv(), timeout=2)
+                except ConnectionClosed as exc:
+                    return _closed_code(exc)
+                return None
+            finally:
+                await client.close()
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+    assert asyncio.run(run_oversized()) == CLOSE_TOO_LARGE
+
+    async def run_timeout() -> int | None:
+        port = _free_port()
+        server = _server(limits=Limits(hello_timeout_ms=100))
+        task = asyncio.create_task(serve_websocket(server, "127.0.0.1", port))
+        try:
+            for _ in range(200):
+                try:
+                    client = await websockets.connect(f"ws://127.0.0.1:{port}")
+                    break
+                except OSError:
+                    await asyncio.sleep(0.01)
+            else:
+                raise AssertionError("websocket server did not start")
+            try:
+                try:
+                    await asyncio.wait_for(client.recv(), timeout=2)
+                except ConnectionClosed as exc:
+                    return _closed_code(exc)
+                return None
+            finally:
+                await client.close()
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+    assert asyncio.run(run_timeout()) == CLOSE_HELLO_TIMEOUT
