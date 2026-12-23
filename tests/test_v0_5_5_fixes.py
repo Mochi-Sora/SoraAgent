@@ -15,7 +15,11 @@ from sora_agent.cli import doctor as doctor_module
 from sora_agent.cli import setup as setup_cli
 from sora_agent.cli import update as update_module
 from sora_agent.cli.main import app
-from sora_agent.delegation import DelegationAgent, SpecialistAgentRunner
+from sora_agent.delegation import (
+    DelegationAgent,
+    DelegationStore,
+    SpecialistAgentRunner,
+)
 from sora_agent.edit_gate import identity_edit_allowed, state_edit_allowed
 from sora_agent.memory.config import MemoryConfig
 from sora_agent.memory.daily import DailyStore
@@ -450,7 +454,7 @@ def test_specialist_child_has_no_default_calendar_or_identity_wrapper(
     runner = SpecialistAgentRunner(
         recommended_settings(),
         {},
-        store=SimpleNamespace(workspace_for=lambda _agent: tmp_path),
+        store=DelegationStore(tmp_path),
     )
 
     result = runner(agent, "do research")
