@@ -9,6 +9,10 @@
 | Principle | Clean break with a translation shim, not a v1 superset |
 | Spec | [v2.md](./v2.md) |
 
+> **Note (2.2.0):** the `sessions` namespace was removed. The v1
+> `sessions.list` and `sessions.history` requests no longer exist in v2; SoraAgent
+> has one unified conversation and its transcript is read with `chat.history`.
+
 ---
 
 ## 1. Mapping principles

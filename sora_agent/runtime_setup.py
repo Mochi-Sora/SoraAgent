@@ -275,13 +275,19 @@ def build_calendar(settings: Settings) -> Any:
 def build_sessions(settings: Settings) -> Any:
     if not feature_enabled(settings, "sessions", "SORA_SESSIONS"):
         return None
-    from .channels.sessions import SessionStore, migrate_legacy_sessions
+    from .channels.sessions import UnifiedSessionStore, migrate_session_history
 
-    configured = os.getenv("SORA_SESSIONS_ROOT", "").strip()
-    root = configured or settings.paths.sessions_root
-    store = SessionStore(Path(root).expanduser() if root else None)
+    configured = (
+        os.getenv("SORA_SESSION_ROOT", "").strip()
+        or os.getenv("SORA_SESSIONS_ROOT", "").strip()
+    )
+    root = configured or settings.paths.session_root
+    store = UnifiedSessionStore(
+        Path(root).expanduser() if root else None,
+        max_messages=settings.limits.max_history_messages,
+    )
     try:
-        migrate_legacy_sessions(
+        migrate_session_history(
             store,
             daily_dir=memory_daily_dir(settings),
             state_root=state_root_path(settings),
@@ -289,7 +295,7 @@ def build_sessions(settings: Settings) -> Any:
     except Exception:
         import logging
 
-        logging.getLogger(__name__).exception("legacy session migration failed")
+        logging.getLogger(__name__).exception("session history migration failed")
     return store
 
 

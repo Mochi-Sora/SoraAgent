@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import sys
+from pathlib import Path
 
 from ..agent import SYSTEM_PROMPT, prompt_sections, static_prompt
 from ..delegation import DelegationStore
@@ -185,7 +186,11 @@ def run_doctor(settings: Settings | None, secrets: dict[str, str]) -> int:
             ("Calendar", "On" if settings.features.calendar else "Off"),
             (
                 "Conversation history",
-                "On (unified)" if settings.features.sessions else "In-memory only",
+                (
+                    f"On (unified; {_session_root(settings)})"
+                    if settings.features.sessions
+                    else "In-memory only"
+                ),
             ),
             ("Streaming", "On" if streaming_enabled(settings) else "Off"),
             ("Approval", approval_mode(settings)),
@@ -289,6 +294,17 @@ def _delegation_table() -> None:
             ("Agents", f"{active} active / {len(agents)} total"),
         ],
     )
+
+
+def _session_root(settings: Settings) -> str:
+    configured = (
+        os.getenv("SORA_SESSION_ROOT", "").strip()
+        or os.getenv("SORA_SESSIONS_ROOT", "").strip()
+        or settings.paths.session_root
+    )
+    if configured:
+        return str(Path(configured).expanduser())
+    return str(Path.home() / ".sora_agent" / "session")
 
 
 def _memory_status(settings: Settings, secrets: dict[str, str]) -> str:

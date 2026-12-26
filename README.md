@@ -7,7 +7,7 @@
 <p align="center"><strong>The self-hosted agent runtime that stays small, explicit, and yours.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/Mochi-Sora/SoraAgent/releases"><img src="https://img.shields.io/badge/version-0.5.6-1f6feb" alt="Version 0.5.6"></a>
+  <a href="https://github.com/Mochi-Sora/SoraAgent/releases"><img src="https://img.shields.io/badge/version-0.5.7-1f6feb" alt="Version 0.5.7"></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.11%2B-3776ab" alt="Python 3.11+"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-2ea44f" alt="AGPL-3.0-only"></a>
   <a href="https://github.com/Mochi-Sora/SoraAgent-Benchmarks"><img src="https://img.shields.io/badge/live%20benchmark%20%C2%B7%200.5.4-90.6%2F100-6f42c1" alt="Live benchmark 90.6/100 on SoraAgent 0.5.4"></a>
@@ -157,13 +157,13 @@ No model key yet? Choose the offline mock provider in setup and try the full loo
 **macOS / Linux**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.6/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.7/install.sh | bash
 ```
 
 **Windows (PowerShell)**
 
 ```powershell
-irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.6/install.ps1 | iex
+irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.7/install.ps1 | iex
 ```
 
 Windows PowerShell 5.1 or newer; installs per-user. The macOS/Linux installer
@@ -181,14 +181,14 @@ release (falling back to `main` when no release exists). It installs SoraAgent
 into an isolated virtual environment, adds the command directory to your PATH,
 verifies all console scripts, and then launches the setup wizard directly. Both
 **Recommended Setup** and **Advanced Setup** include a **SoraDesk bridge** step:
-it can install the matching `sora-desktop` bridge (0.3.1) into the same
+it can install the matching `sora-desktop` bridge (0.3.3) into the same
 environment, create a `sora-desktop` command in the installer's command
 directory, and start it. The channel step is separate from the bridge step, so
 SoraDesk can be used alongside Telegram or any other channel. Pass `--with-bridge` or `--no-bridge` (or set
 `SORA_BRIDGE=install|skip`) to pre-answer the bridge prompt, for example:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.6/install.sh \
+curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.7/install.sh \
   | bash -s -- --mode recommended --with-bridge
 ```
 
@@ -220,28 +220,28 @@ Common options:
 
 ```bash
 # Install and start Recommended Setup (everything on)
-curl -fsSL .../v0.5.6/install.sh | bash -s -- --mode recommended
+curl -fsSL .../v0.5.7/install.sh | bash -s -- --mode recommended
 
 # Install and start Advanced Setup (optional subsystems off)
-curl -fsSL .../v0.5.6/install.sh | bash -s -- --mode advanced
+curl -fsSL .../v0.5.7/install.sh | bash -s -- --mode advanced
 
 # Install only; run `sora setup` yourself later
-curl -fsSL .../v0.5.6/install.sh | bash -s -- --no-setup
+curl -fsSL .../v0.5.7/install.sh | bash -s -- --no-setup
 
 # Do not touch system packages; fail if a prerequisite is missing
-curl -fsSL .../v0.5.6/install.sh | bash -s -- --no-deps
+curl -fsSL .../v0.5.7/install.sh | bash -s -- --no-deps
 
 # Core package only (no optional extras; no `sora` wizard)
-curl -fsSL .../v0.5.6/install.sh | SORA_EXTRAS=none bash
+curl -fsSL .../v0.5.7/install.sh | SORA_EXTRAS=none bash
 
 # Select a branch or release tag (the v prefix is optional)
-curl -fsSL .../v0.5.6/install.sh | bash -s -- --version main
+curl -fsSL .../v0.5.7/install.sh | bash -s -- --version main
 
 # Install from a local checkout
 ./install.sh --source .
 
 # Uninstall (add --purge to delete ~/.sora_agent data as well)
-curl -fsSL .../v0.5.6/install.sh | bash -s -- --uninstall
+curl -fsSL .../v0.5.7/install.sh | bash -s -- --uninstall
 ```
 
 On Windows, set options through environment variables before `irm ... | iex`
@@ -249,8 +249,8 @@ On Windows, set options through environment variables before `irm ... | iex`
 parameters:
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.6/install.ps1))) -Mode recommended
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.6/install.ps1))) -Version main -NoSetup
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.7/install.ps1))) -Mode recommended
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.7/install.ps1))) -Version main -NoSetup
 ```
 
 | Option | Environment variable | Default |
@@ -1531,7 +1531,7 @@ firewall always redacts against the updated profile.
 | `BaseChannel` | Transport ABC: `start()` (blocks), `stop()` (idempotent), `send()`, an optional typing indicator, `supports_streaming` (edit a live message as text arrives), plus the shared `allow_from` authorization rule (`"*"` allows everyone; an empty list denies everyone — a token is not an access policy). |
 | `ChannelManager` | Supervises channels, dispatches commands, runs turns in tasks with a conversation-wide lock, bounds the pending-turn queue (default 32) and rate-limits the unified conversation (default 20 turns/minute), answers control commands, delivers outbound with retries. If a channel dies, the gateway shuts down rather than half-serving. |
 | `ChatHandler` | Unified conversation history, run assembly, streaming, cancellation, `/status`, `/eval`, `/reset`, `/cancel`. |
-| `SessionStore` | Durable JSON conversation history: one unified version-1 record (`desktop:main`) under `~/.sora_agent/sessions` (override `SORA_SESSIONS_ROOT`). Legacy per-session files are archived under `sessions/archive/` on first run. History is trimmed to `max_turns * 2` messages (default 40 turns). |
+| `UnifiedSessionStore` | Durable JSON conversation history: one unified version-2 record (`session_id: "main"`) at `~/.sora_agent/session/history.json` (override `SORA_SESSION_ROOT` or `paths.session_root`). Legacy per-session files are archived under `session/archive/` on first run. History is trimmed to `limits.max_history_messages` messages (default 500, cap 5000); the value is set in the config file only. |
 | `ApprovalBroker` / `ChannelApprovalGate` | Chat-based approvals (see [Human approval](#human-approval)). |
 
 ### Built-in channels
@@ -1823,8 +1823,8 @@ The config file is deliberately plain JSON:
     "approval": "ask",
     "quality": true
   },
-  "limits": {"max_steps": 12, "max_turns": 80, "max_stream_chars": 3500},
-  "paths": {"sessions_root": null, "calendar_db": null}
+  "limits": {"max_steps": 12, "max_turns": 80, "max_history_messages": 500, "max_stream_chars": 3500},
+  "paths": {"session_root": null, "calendar_db": null}
 }
 ```
 
@@ -1832,6 +1832,11 @@ The example is abbreviated; `sora config list` prints the complete document.
 `agent.icon` is used in terminal banners and signatures only. It is not
 appended to every reply. `agent.personality` is prompt guidance, not an
 automatic rewrite of `SOUL.md`.
+
+`limits.max_history_messages` (default 500, clamped to 1–5000) bounds how many
+messages the unified conversation file on disk retains. It is set only in the
+config file — setup does not prompt for it — and is independent of
+`limits.max_turns`.
 
 Keys that come from the environment (for example `OPENAI_API_KEY` or
 `SORA_TELEGRAM_TOKEN`) are stored separately in `secrets.env`. Environment
@@ -1944,7 +1949,7 @@ Command-line flags override all of these. The same precedence applies to
 | `SORA_IDENTITY`, `SORA_IDENTITY_ROOT`, `SORA_IDENTITY_RETENTION`, `SORA_IDENTITY_MAX_REPAIRS` | Identity | on, `~/.sora_agent/identity`, 3, 2 |
 | `SORA_MEMORY`, `SORA_MEMORY_ROOT`, and all `SORA_MEMORY_*` knobs | Memory | on, `~/.sora_agent` |
 | `SORA_CALENDAR_DB` | Calendar | `~/.sora_agent/calendar.db` |
-| `SORA_SESSIONS_ROOT` | Conversation history | `~/.sora_agent/sessions` |
+| `SORA_SESSION_ROOT` | Conversation history | `~/.sora_agent/session` |
 | `SORA_TOOLPACK`, `SORA_TOOLPACK_ROOT`, `SORA_TOOLPACK_ROOTS`, `SORA_TOOLPACK_ALLOW_TMP`, and all other `SORA_TOOLPACK_*` knobs | Core tool pack | on, process cwd |
 | `SORA_TELEGRAM_*` | Telegram channel | token required; deny-all allow list |
 | `SORA_TELEGRAM_DOWNLOAD_FILES`, `SORA_TELEGRAM_MAX_ATTACHMENT_BYTES` | Telegram attachments | on, 20 MB |

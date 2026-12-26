@@ -2,8 +2,8 @@
 
 | Field | Value |
 |---|---|
-| Status | 2.1.0 — Published 2026-12-26 |
-| Version | 2.1.0 |
+| Status | 2.2.0 — Published 2026-12-26 |
+| Version | 2.2.0 |
 | Owner | SoraAgent |
 | Canonical location | This document (`sora_agent/docs/protocol/v2.md`) |
 | Supersedes | SoraDesk ⇄ SoraAgent bridge protocol v1 (frozen) |
@@ -20,6 +20,16 @@
 > (bridges keep `sessions.list`/`sessions.history` shims for older clients and no
 > longer emit `sessions.updated`), and `sessions:read` is accepted as a legacy
 > alias for `chat:read`. The frame version remains `2`.
+>
+> **2.2.0 (SoraAgent 0.5.7):** the `sessions` namespace is removed. `sessions.list`
+> and `sessions.history` are no longer part of the protocol (requests fail with
+> `core.unsupported`), adapters no longer declare a `sessions` namespace or
+> topic, and no server default includes `sessions`-specific scopes. Tokens that
+> carry the legacy `sessions:read` scope are still normalized to `chat:read`.
+> The unified conversation file now lives at
+> `~/.sora_agent/session/history.json` (`paths.session_root` /
+> `SORA_SESSION_ROOT`) and retains `limits.max_history_messages` messages
+> (default 500, config-only). The frame version remains `2`.
 
 ---
 
@@ -181,7 +191,7 @@ Result:
   "id": "h-1",
   "ok": true,
   "result": {
-    "server": {"name": "SoraAgent", "version": "0.5.6", "adapter": "sora-desktop", "adapter_version": "0.3.2"},
+    "server": {"name": "SoraAgent", "version": "0.5.7", "adapter": "sora-desktop", "adapter_version": "0.3.3"},
     "protocol": 2,
     "namespaces": ["core", "chat", "memory", "calendar", "media", "specialists", "events"],
     "capabilities": ["chat.streaming", "chat.history", "specialists", "core.update"],
@@ -249,7 +259,6 @@ adapters.
 |---|---|---|
 | `core` | Stable | Handshake, auth, ping, cancel, resume, updates |
 | `chat` | Stable | Turns, streaming, history, approvals, tools |
-| `sessions` | Deprecated (2.1.0) | Legacy listing/history shims; no multi-session semantics |
 | `memory` | Stable | Memory diagnostics and search |
 | `calendar` | Stable | Read-only calendar |
 | `media` | Stable | Uploads and fetches |
@@ -349,9 +358,12 @@ constant `session_id: "main"`; clients do not select or create conversations.
 
 - `limit` is clamped to 1–500 (default 100). `before` is an opaque cursor from a
   previous `next_cursor`; omit or pass `null` for the latest window.
-- `messages` uses the same `HistoryMessage` shape as the legacy
-  `sessions.history`: `message_id`, `role`, `text`, `ts`, optional `reasoning`,
-  `tools`, `file_edits`, `continued`, and `attachments`.
+- `messages` uses the `HistoryMessage` shape: `message_id`, `role`, `text`,
+  `ts`, optional `reasoning`, `tools`, `file_edits`, `continued`, and
+  `attachments`.
+- `chat.history` reads the unified conversation file fresh on every request, so
+  turns appended by another surface or written to a shared session folder are
+  visible without reconnecting.
 - Invalid `limit`/`before` types return `chat.bad_request`. An empty
   conversation returns an empty `messages` list and `next_cursor: null`.
 
@@ -359,22 +371,23 @@ constant `session_id: "main"`; clients do not select or create conversations.
 
 ---
 
-## 11. `sessions` namespace (deprecated in 2.1.0)
+## 11. `sessions` namespace (removed in 2.2.0)
 
-SoraAgent no longer creates or lists multiple conversations. Bridges keep these
-requests as deprecated compatibility shims for older clients; they always
-address the unified conversation (`session_id: "main"`) and require
-`chat:read` (legacy `sessions:read` tokens are normalized to `chat:read`).
+Removed. SoraAgent has one unified conversation, so there is no namespace for
+listing or addressing conversations:
 
 | Method / event | Kind | Status | Notes |
 |---|---|---|---|
-| `sessions.list` | request | Deprecated | Returns one entry for the unified conversation (`id: "main"`) |
-| `sessions.history` | request | Deprecated | Same result as `chat.history`; accepts and ignores `session_id` |
-| `sessions.updated` | event | Removed | Not emitted; bridges publish `chat` topics only |
+| `sessions.list` | request | Removed (2.2.0) | Requests fail with `core.unsupported` |
+| `sessions.history` | request | Removed (2.2.0) | Use `chat.history` |
+| `sessions.updated` | event | Removed (2.1.0) | Not emitted; adapters publish `chat` topics only |
 
-The namespace is scheduled for removal in the next major protocol revision.
+Adapters do not declare a `sessions` namespace or topic. The legacy
+`sessions:read` scope name is still accepted and normalized to `chat:read` for
+tokens issued before 2.2.0.
 
-**Open item:** `SessionMeta` and `HistoryMessage` schemas.
+**Open item:** `SessionMeta` is no longer used; `HistoryMessage` is defined
+under `chat`.
 
 ---
 
@@ -536,7 +549,7 @@ added by adapters.
 | Scope | Grants |
 |---|---|
 | `chat` | Send turns, approvals, interrupts |
-| `chat:read` | Read conversation history (`chat.history`, deprecated `sessions.history`); `sessions:read` is a deprecated alias |
+| `chat:read` | Read conversation history (`chat.history`); `sessions:read` is accepted as a legacy alias and normalized to `chat:read` |
 | `memory:read` | Memory statistics and search |
 | `observe` | Subscribe to events |
 | `office` | Office namespaces |
@@ -621,7 +634,8 @@ Rules:
 
 Spec revisions: 2.0.0 published 2026-12-10 with SoraAgent 0.4.3; 2.1.0 published
 2026-12-26 with SoraAgent 0.5.6 (unified conversation, `chat.history`,
-`sessions` namespace deprecated).
+`sessions` namespace deprecated); 2.2.0 published 2026-12-26 with SoraAgent 0.5.7 (single-session history file
+at `~/.sora_agent/session/history.json`, `sessions` namespace removed).
 
 ---
 

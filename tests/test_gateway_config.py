@@ -193,7 +193,7 @@ def test_gateway_environment_still_overrides_saved_configuration(
     settings.channel.allow_from = ("7",)
     settings.features.memory.enabled = False
     settings.features.identity = False
-    settings.paths.sessions_root = str(tmp_path / "sessions")
+    settings.paths.session_root = str(tmp_path / "session")
     save_settings(settings)
     monkeypatch.setenv("SORA_TELEGRAM_TOKEN", "token")
     monkeypatch.setenv("SORA_APPROVAL", "off")

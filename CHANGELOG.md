@@ -6,7 +6,30 @@ Versions before 0.2.0 were development builds: they were not tagged or published
 as GitHub releases, so the 0.1.x entries below are history rather than
 installable tags.
 
-## [Unreleased]
+## [0.5.7] - 2026-12-26
+
+### Changed
+
+- **Single-session history file:** the unified conversation now lives in a
+  dedicated `~/.sora_agent/session/` folder as `history.json` (version 2 record
+  with `session_id: "main"` and per-message UTC timestamps). Point
+  `paths.session_root` or `SORA_SESSION_ROOT` at a shared folder to carry the
+  same conversation across machines. Legacy `sessions/<hash>.json` files are
+  migrated (newest `desktop:` session preferred) and archived under
+  `session/archive/`; `SORA_SESSIONS_ROOT` is still read as a fallback.
+- **History retention cap:** `limits.max_history_messages` (default 500,
+  clamped to 1–5000) bounds the history file. It is config-file only — setup
+  does not prompt for it — and is independent of `limits.max_turns`.
+- **`sessions.*` removed:** the protocol server no longer registers
+  `sessions.list` or `sessions.history` (requests fail with
+  `core.unsupported`), bridges no longer get a `sessions` scope or namespace,
+  and the unused `no_session` error mapping is gone. `sessions:read` tokens are
+  still normalized to `chat:read`.
+- **Sora Protocol v2 spec 2.2.0:** documents the single-session history file,
+  the retention cap, and the removal of the `sessions` namespace.
+- **Setup and doctor:** the conversation-history directory prompt and doctor
+  report use the new `~/.sora_agent/session` location; setup pins the SoraDesk
+  bridge at 0.3.3.
 
 ### Fixed
 

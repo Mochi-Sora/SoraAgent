@@ -16,7 +16,7 @@ ERROR_INTERNAL = "core.internal"
 ERROR_BUSY = "chat.busy"
 ERROR_NO_TURN = "chat.no_turn"
 ERROR_NO_APPROVAL = "chat.no_approval"
-ERROR_NO_SESSION = "sessions.not_found"
+
 ERROR_NO_ATTACHMENT = "media.not_found"
 ERROR_MEDIA_GONE = "media.gone"
 ERROR_TOO_LARGE = "media.too_large"
@@ -68,7 +68,6 @@ __all__ = [
     "ERROR_NOT_PAIRED",
     "ERROR_NO_APPROVAL",
     "ERROR_NO_ATTACHMENT",
-    "ERROR_NO_SESSION",
     "ERROR_NO_TURN",
     "ERROR_PROTOCOL_MISMATCH",
     "ERROR_RATE_LIMITED",

@@ -114,6 +114,7 @@ def build_handler(
         emitter=emitter if stream else None,
         max_steps=settings.limits.max_steps,
         max_turns=settings.limits.max_turns,
+        max_history_messages=settings.limits.max_history_messages,
         max_tool_result_chars=settings.limits.max_tool_result_chars,
         max_stream_chars=settings.limits.max_stream_chars,
         tool_timeout=settings.limits.tool_timeout,
@@ -172,7 +173,7 @@ def interactive(settings: Settings, secrets: dict[str, str]) -> int:
                 content=text,
             )
             if text == "/reset":
-                handler.reset(inbound.session_key)
+                handler.reset()
                 ui.success("Conversation reset.")
                 continue
             if text.startswith("/"):

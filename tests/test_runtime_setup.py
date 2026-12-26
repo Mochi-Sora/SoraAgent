@@ -348,10 +348,10 @@ def test_sessions_can_be_disabled_or_pointed_at_a_directory(monkeypatch, tmp_pat
     assert build_sessions(settings) is None
 
     settings.features.sessions = True
-    settings.paths.sessions_root = str(tmp_path / "sessions")
+    settings.paths.session_root = str(tmp_path / "session")
     store = build_sessions(settings)
     assert store is not None
-    assert store.root == tmp_path / "sessions"
+    assert store.root == tmp_path / "session"
 
 
 def test_calendar_can_be_disabled(monkeypatch):

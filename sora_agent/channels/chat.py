@@ -33,7 +33,7 @@ from ..tool_search import FIND_TOOLS_NAME
 from ..tools import ToolRegistry
 from ..untrusted import wrap_untrusted
 from .approval import ApprovalBroker
-from .sessions import UNIFIED_SESSION_KEY, SessionStore
+from .sessions import UNIFIED_SESSION_KEY, UnifiedSessionStore
 from .types import (
     STREAM_DELTA_KIND,
     STREAM_END_KIND,
@@ -185,11 +185,12 @@ class ChatHandler:
         identity: Any = None,
         approvals: ApprovalBroker | None = None,
         approval_gate: Any = None,
-        sessions: SessionStore | None = None,
+        sessions: UnifiedSessionStore | None = None,
         quality: Any = None,
         emitter: Callable[[OutboundMessage], None] | None = None,
         max_steps: int = 8,
         max_turns: int = 40,
+        max_history_messages: int = 500,
         max_tool_result_chars: int = 4000,
         tool_timeout: float = 30.0,
         provider_retries: int = 2,
@@ -235,6 +236,9 @@ class ChatHandler:
         )
         self.max_steps = max(1, int(max_steps))
         self.max_turns = max(0, int(max_turns))
+        self.max_history_messages = max(
+            1, min(int(max_history_messages), 5000)
+        )
         self.max_tool_result_chars = max(0, int(max_tool_result_chars))
         self.tool_timeout = max(0.1, float(tool_timeout))
         self.provider_retries = max(0, int(provider_retries))
@@ -280,7 +284,7 @@ class ChatHandler:
         self._last_efficiency: TrajectoryMetrics | None = None
         self._lock = threading.Lock()
 
-    def _state_manager(self, session_key: str = UNIFIED_SESSION_KEY) -> StateManager | None:
+    def _state_manager(self) -> StateManager | None:
         if not self.state_enabled:
             return None
         with self._state_lock:
@@ -295,23 +299,23 @@ class ChatHandler:
                 else Path.home() / ".sora_agent" / "state"
             )
             manager = StateManager(
-                state_session_id(session_key), StateConfig(root=root)
+                state_session_id(UNIFIED_SESSION_KEY), StateConfig(root=root)
             )
         except Exception as exc:  # noqa: BLE001 - state is optional
-            log.warning("session state unavailable for %s: %s", session_key, exc)
+            log.warning("conversation state unavailable: %s", exc)
             return None
         with self._state_lock:
             if self._state_manager_cache is None:
                 self._state_manager_cache = manager
             return self._state_manager_cache
 
-    def _provider_for(self, session_key: str = UNIFIED_SESSION_KEY) -> Any:
+    def _provider_for(self) -> Any:
         if not self.state_enabled:
             return self.provider
         with self._state_lock:
             if self._state_provider is not None:
                 return self._state_provider
-        manager = self._state_manager(session_key)
+        manager = self._state_manager()
         if manager is None:
             return self.provider
         provider = StatefulProvider(self.provider, manager)
@@ -331,7 +335,7 @@ class ChatHandler:
         key = UNIFIED_SESSION_KEY
         token = CancelToken()
         with self._lock:
-            history = self._load_history(key)
+            history = self._load_history()
             self._active = token
             generation = self._generation
 
@@ -376,8 +380,9 @@ class ChatHandler:
             # Untrusted attachment data travels as a user turn before the
             # actual request, never inside the system prompt.
             messages.append(attachment_message)
-        messages.append(Message("user", inbound.content))
-        provider = self._provider_for(key)
+        user_message = Message("user", inbound.content)
+        messages.append(user_message)
+        provider = self._provider_for()
         state = ChatState(
             session_id=key, user_id=self._principal_id(inbound)
         )
@@ -403,6 +408,11 @@ class ChatHandler:
                         always_visible=("find_delegates", "delegate_to_agent"),
                     )
                 )
+        except BaseException:
+            # Keep the user's turn even when the provider/tool run failed.
+            with self._lock:
+                self._append_history([user_message])
+            raise
         finally:
             with contextlib.suppress(AttributeError):
                 del self._delegate_context.inbound
@@ -430,20 +440,14 @@ class ChatHandler:
             self._last_report = report
             self._last_efficiency = efficiency
 
-        stored = list(history)
-        stored.append(Message("user", inbound.content))
-        stored.append(Message("assistant", reply))
-        limit = self.max_turns * 2
-        if limit and len(stored) > limit:
-            del stored[: len(stored) - limit]
         with self._lock:
-            self._store_history(key, stored)
+            self._append_history([user_message, Message("assistant", reply)])
         delivered = writer.finish(run) if writer is not None else False
         if writer is None:
             return reply
         return TurnReply(reply, delivered=delivered, report=report)
 
-    def cancel(self, session_key: str | None = None) -> bool:
+    def cancel(self) -> bool:
         """Ask the running turn to stop.  Returns whether one was running."""
         with self._lock:
             token = self._active
@@ -472,32 +476,32 @@ class ChatHandler:
             return None
         command = text.split()[0].lower().split("@", 1)[0]
         if command == "/cancel":
-            if self.cancel(inbound.session_key):
+            if self.cancel():
                 return "Cancelled. I stopped that turn."
             return "Nothing is running right now."
         if command == "/reset":
-            self.reset(inbound.session_key)
+            self.reset()
             return "Conversation reset."
         if command == "/status":
-            return self._status(inbound.session_key)
+            return self._status()
         if command == "/eval":
-            return self.eval_report(inbound.session_key)
+            return self.eval_report()
         return None
 
-    def last_report(self, session_key: str | None = None):
+    def last_report(self):
         """Return the latest evaluation report, if any."""
         with self._lock:
             return self._last_report
 
-    def eval_report(self, session_key: str | None = None) -> str:
+    def eval_report(self) -> str:
         if self.quality is None:
             return "Quality evaluation is disabled in this configuration."
-        report = self.last_report(session_key)
+        report = self.last_report()
         if report is None:
             return "No evaluation yet."
         return str(report)
 
-    def _status(self, session_key: str | None = None) -> str:
+    def _status(self) -> str:
         with self._lock:
             metrics = self._last_metrics
             stop = self._last_stop
@@ -536,27 +540,40 @@ class ChatHandler:
             f"{metrics.duration:.1f}s, {tokens}{suffix}"
         )
 
-    def reset(self, session_key: str | None = None) -> None:
+    def reset(self) -> None:
         """Forget the unified conversation, on disk as well as in memory."""
         with self._lock:
             self._generation += 1
-        self.cancel(UNIFIED_SESSION_KEY)
+        self.cancel()
         with self._lock:
             self._history = []
             self._attachment_cache = ""
             if self.sessions is not None:
-                self.sessions.clear(UNIFIED_SESSION_KEY)
+                try:
+                    self.sessions.clear()
+                except Exception as exc:  # noqa: BLE001 - history must fail open
+                    log.warning("conversation history clear failed: %s", exc)
 
-    def _load_history(self, key: str = UNIFIED_SESSION_KEY) -> list[Message]:
+    def _load_history(self) -> list[Message]:
         if self.sessions is not None:
-            return self.sessions.load(UNIFIED_SESSION_KEY)
+            try:
+                return self.sessions.load()
+            except Exception as exc:  # noqa: BLE001 - history must fail open
+                log.warning("conversation history load failed: %s", exc)
+                return []
         return list(self._history)
 
-    def _store_history(self, key: str, messages: list[Message]) -> None:
+    def _append_history(self, messages: list[Message]) -> None:
+        if not messages:
+            return
         if self.sessions is not None:
-            self.sessions.save(UNIFIED_SESSION_KEY, messages)
-        else:
-            self._history = list(messages)
+            try:
+                self.sessions.append(messages)
+            except Exception as exc:  # noqa: BLE001 - history must fail open
+                log.warning("conversation history save failed: %s", exc)
+            return
+        combined = [*self._history, *messages]
+        self._history = combined[-self.max_history_messages :]
 
     def _prompt(self) -> str:
         return static_prompt(self.system_prompt, memory=self.memory_tool is not None)

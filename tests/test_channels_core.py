@@ -415,7 +415,7 @@ def test_chat_handler_reset_forgets_the_session():
     provider = EchoProvider()
     handler = ChatHandler(provider, max_steps=1)
     handler.handle(_inbound("one"))
-    handler.reset("fake:42")
+    handler.reset()
     handler.handle(_inbound("two"))
 
     roles = [message.role for message in provider.calls[-1]]
@@ -614,7 +614,7 @@ def test_chat_handler_reports_without_blocking_execution():
 
     assert handler.handle(_inbound("do it")) == "finished"
     assert executed == ["ran"]
-    report = handler.last_report("fake:42")
+    report = handler.last_report()
     assert report is not None
     assert report.passed is False
 

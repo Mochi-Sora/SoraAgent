@@ -443,6 +443,7 @@ class FeatureSettings:
 class LimitSettings:
     max_steps: int = 12
     max_turns: int = 80
+    max_history_messages: int = 500
     provider_timeout: float = 60.0
     provider_retries: int = 3
     tool_timeout: float = 60.0
@@ -453,6 +454,9 @@ class LimitSettings:
     def __post_init__(self) -> None:
         self.max_steps = _as_int(self.max_steps, 12, minimum=1)
         self.max_turns = _as_int(self.max_turns, 80, minimum=0)
+        self.max_history_messages = max(
+            1, min(_as_int(self.max_history_messages, 500, minimum=1), 5000)
+        )
         self.provider_timeout = _as_float(self.provider_timeout, 60.0, minimum=1.0)
         self.provider_retries = _as_int(self.provider_retries, 3, minimum=0, maximum=20)
         self.tool_timeout = _as_float(self.tool_timeout, 60.0, minimum=0.1)
@@ -469,6 +473,9 @@ class LimitSettings:
         return cls(
             max_steps=_as_int(raw.get("max_steps"), base.max_steps),
             max_turns=_as_int(raw.get("max_turns"), base.max_turns),
+            max_history_messages=_as_int(
+                raw.get("max_history_messages"), base.max_history_messages
+            ),
             provider_timeout=_as_float(
                 raw.get("provider_timeout"), base.provider_timeout
             ),
@@ -543,7 +550,7 @@ class ChannelSettings:
 
 @dataclass
 class PathSettings:
-    sessions_root: str | None = None
+    session_root: str | None = None
     calendar_db: str | None = None
     identity_root: str | None = None
     state_root: str | None = None
@@ -552,8 +559,11 @@ class PathSettings:
     @classmethod
     def from_dict(cls, data: Any) -> PathSettings:
         raw = _mapping(data, "paths")
+        session_root = _as_optional_str(raw.get("session_root"))
+        if session_root is None:
+            session_root = _as_optional_str(raw.get("sessions_root"))
         return cls(
-            sessions_root=_as_optional_str(raw.get("sessions_root")),
+            session_root=session_root,
             calendar_db=_as_optional_str(raw.get("calendar_db")),
             identity_root=_as_optional_str(raw.get("identity_root")),
             state_root=_as_optional_str(raw.get("state_root")),

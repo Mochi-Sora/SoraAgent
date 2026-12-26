@@ -325,6 +325,7 @@ async def _serve(
         on_event=_log_run_event,
         max_steps=max_steps,
         max_turns=max_turns,
+        max_history_messages=settings.limits.max_history_messages,
         max_tool_result_chars=max_tool_result_chars,
         max_stream_chars=max_stream_chars,
         tool_timeout=tool_timeout,

@@ -214,7 +214,7 @@ def _advanced_start(existing: Settings | None) -> Settings:
 
 
 # The bridge released alongside this agent. Keep this in step with SoraDesk.
-SORADESK_BRIDGE_VERSION = "0.3.2"
+SORADESK_BRIDGE_VERSION = "0.3.3"
 _SORADESK_GIT = (
     "git+https://github.com/Mochi-Sora/SoraDesk@v{version}#subdirectory=bridge"
 )
@@ -1630,10 +1630,10 @@ def _configure_sessions(settings: Settings) -> None:
     settings.features.sessions = enabled
     if enabled:
         root = prompts.text(
-            "Conversation directory (blank = ~/.sora_agent/sessions)",
-            settings.paths.sessions_root or "",
+            "Conversation directory (blank = ~/.sora_agent/session)",
+            settings.paths.session_root or "",
         )
-        settings.paths.sessions_root = root.strip() or None
+        settings.paths.session_root = root.strip() or None
 
 
 def _configure_limits(settings: Settings) -> None:

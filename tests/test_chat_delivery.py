@@ -171,14 +171,14 @@ def test_chat_handler_cancel_stops_a_running_turn():
     worker.start()
     try:
         assert provider.started.wait(2)
-        assert handler.cancel("fake:42") is True
+        assert handler.cancel() is True
         provider.release.set()
     finally:
         worker.join(2)
 
     assert worker.is_alive() is False
     assert result["reply"] == "Cancelled."
-    assert handler.cancel("fake:42") is False
+    assert handler.cancel() is False
 
 
 def test_handle_command_parses_control_commands():

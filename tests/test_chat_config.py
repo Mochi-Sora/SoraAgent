@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from sora_agent.approval import AutoApprovalGate
 from sora_agent.channels.chat import ChatHandler
-from sora_agent.channels.sessions import UNIFIED_SESSION_KEY, SessionStore
+from sora_agent.channels.sessions import UnifiedSessionStore
 from sora_agent.channels.types import InboundMessage
 from sora_agent.files import Attachment, FileUnderstander
 from sora_agent.providers import Message, ModelTurn, ToolCall
@@ -199,7 +199,7 @@ def test_attachment_context_survives_follow_up_turns_until_reset():
     ]
     assert any("remember me" in message.content for message in users)
 
-    handler.reset("telegram:42")
+    handler.reset()
     handler.handle(InboundMessage("telegram", "7", "42", "after reset"))
 
     assert all(
@@ -214,7 +214,7 @@ def test_reset_during_a_turn_discards_the_late_reply_and_history():
 
     class ResettingProvider(PlainProvider):
         def complete_turn(self, messages, tools) -> ModelTurn:
-            handler.reset("cli:42")
+            handler.reset()
             return super().complete_turn(messages, tools)
 
     handler.provider = ResettingProvider("late answer")
@@ -229,8 +229,8 @@ def test_reset_during_a_turn_discards_the_late_reply_and_history():
 def test_reset_increments_the_generation_counter():
     handler = ChatHandler(PlainProvider(), clock=False, quality=False)
 
-    handler.reset("cli:42")
-    handler.reset("cli:42")
+    handler.reset()
+    handler.reset()
 
     assert handler._generation == 2
 
@@ -275,8 +275,8 @@ def test_quality_off_skips_evaluation_but_still_runs_the_turn():
 
     assert handler.handle(_inbound()) == "answer"
     assert handler.quality is None
-    assert handler.last_report("cli:42") is None
-    assert "disabled" in handler.eval_report("cli:42")
+    assert handler.last_report() is None
+    assert "disabled" in handler.eval_report()
     reply = handler.handle_command(_inbound("/eval"))
     assert reply is not None
     assert "disabled" in reply
@@ -289,7 +289,7 @@ def test_quality_on_records_a_report():
 
     handler.handle(_inbound())
 
-    report = handler.last_report("cli:42")
+    report = handler.last_report()
     assert report is not None
     assert report.passed is True
 
@@ -300,8 +300,7 @@ def test_quality_on_records_a_report():
 
 
 def test_handler_trims_persisted_history_to_the_context_window(tmp_path):
-    store = SessionStore(tmp_path / "sessions")
-    key = UNIFIED_SESSION_KEY
+    store = UnifiedSessionStore(tmp_path / "session")
     history = [
         Message(
             "user" if index % 2 == 0 else "assistant",
@@ -309,7 +308,7 @@ def test_handler_trims_persisted_history_to_the_context_window(tmp_path):
         )
         for index in range(30)
     ]
-    store.save(key, history)
+    store.save(history)
 
     provider = PlainProvider("ok")
     handler = ChatHandler(
@@ -331,13 +330,12 @@ def test_handler_trims_persisted_history_to_the_context_window(tmp_path):
 
 
 def test_handler_keeps_full_history_when_no_window_is_configured(tmp_path):
-    store = SessionStore(tmp_path / "sessions")
-    key = UNIFIED_SESSION_KEY
+    store = UnifiedSessionStore(tmp_path / "session")
     history = [
         Message("user", f"message {index}: " + "x" * 600)
         for index in range(30)
     ]
-    store.save(key, history)
+    store.save(history)
 
     provider = PlainProvider("ok")
     handler = ChatHandler(
