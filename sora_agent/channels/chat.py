@@ -1,4 +1,4 @@
-"""A minimal chat handler: keep per-session history, run the model/tool loop."""
+"""A minimal chat handler: run turns over the one unified conversation."""
 
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ from ..tool_search import FIND_TOOLS_NAME
 from ..tools import ToolRegistry
 from ..untrusted import wrap_untrusted
 from .approval import ApprovalBroker
-from .sessions import SessionStore
+from .sessions import UNIFIED_SESSION_KEY, SessionStore
 from .types import (
     STREAM_DELTA_KIND,
     STREAM_END_KIND,
@@ -173,7 +173,7 @@ class ChatHandler:
     """Turn inbound chat messages into replies.
 
     The gateway runs this from a worker thread, but calls are serialized by a
-    lock so one session's history cannot interleave with another's.
+    lock so turns in the unified conversation cannot interleave.
     """
 
     def __init__(
@@ -251,8 +251,8 @@ class ChatHandler:
         self.specialist_runner = specialist_runner
         self.state_enabled = bool(state_enabled)
         self.state_root = state_root
-        self._state_managers: dict[str, StateManager] = {}
-        self._state_providers: dict[str, Any] = {}
+        self._state_manager_cache: StateManager | None = None
+        self._state_provider: Any = None
         self._state_lock = threading.Lock()
         self._delegate_context = threading.local()
         if self.delegate:
@@ -270,23 +270,22 @@ class ChatHandler:
                 self.memory_tool = memory.tool()
             except Exception as exc:  # noqa: BLE001 - memory is optional
                 log.warning("memory tool registration failed: %s", exc)
-        self._history: dict[str, list[Message]] = {}
-        self._attachment_cache: dict[str, str] = {}
-        self._active: dict[str, CancelToken] = {}
-        self._generations: dict[str, int] = {}
-        self._last_metrics: dict[str, RunMetrics] = {}
-        self._last_stop: dict[str, str] = {}
-        self._last_report: dict[str, Any] = {}
-        self._last_efficiency: dict[str, TrajectoryMetrics] = {}
+        self._history: list[Message] = []
+        self._attachment_cache = ""
+        self._active: CancelToken | None = None
+        self._generation = 0
+        self._last_metrics: RunMetrics | None = None
+        self._last_stop = ""
+        self._last_report: Any = None
+        self._last_efficiency: TrajectoryMetrics | None = None
         self._lock = threading.Lock()
 
-    def _state_manager(self, session_key: str) -> StateManager | None:
+    def _state_manager(self, session_key: str = UNIFIED_SESSION_KEY) -> StateManager | None:
         if not self.state_enabled:
             return None
         with self._state_lock:
-            manager = self._state_managers.get(session_key)
-            if manager is not None:
-                return manager
+            if self._state_manager_cache is not None:
+                return self._state_manager_cache
         try:
             from pathlib import Path
 
@@ -302,21 +301,24 @@ class ChatHandler:
             log.warning("session state unavailable for %s: %s", session_key, exc)
             return None
         with self._state_lock:
-            return self._state_managers.setdefault(session_key, manager)
+            if self._state_manager_cache is None:
+                self._state_manager_cache = manager
+            return self._state_manager_cache
 
-    def _provider_for(self, session_key: str) -> Any:
+    def _provider_for(self, session_key: str = UNIFIED_SESSION_KEY) -> Any:
         if not self.state_enabled:
             return self.provider
         with self._state_lock:
-            provider = self._state_providers.get(session_key)
-            if provider is not None:
-                return provider
+            if self._state_provider is not None:
+                return self._state_provider
         manager = self._state_manager(session_key)
         if manager is None:
             return self.provider
         provider = StatefulProvider(self.provider, manager)
         with self._state_lock:
-            return self._state_providers.setdefault(session_key, provider)
+            if self._state_provider is None:
+                self._state_provider = provider
+            return self._state_provider
 
     def _principal_id(self, inbound: InboundMessage) -> str:
         sender = str(inbound.sender_id or "").strip()
@@ -326,12 +328,12 @@ class ChatHandler:
 
     def handle(self, inbound: InboundMessage) -> str | TurnReply:
         """Run one turn and return the text to send back."""
-        key = inbound.session_key
+        key = UNIFIED_SESSION_KEY
         token = CancelToken()
         with self._lock:
             history = self._load_history(key)
-            self._active[key] = token
-            generation = self._generations.get(key, 0)
+            self._active = token
+            generation = self._generation
 
         if self.approval_gate is not None:
             approval = self.approval_gate
@@ -405,12 +407,12 @@ class ChatHandler:
             with contextlib.suppress(AttributeError):
                 del self._delegate_context.inbound
             with self._lock:
-                if self._active.get(key) is token:
-                    del self._active[key]
+                if self._active is token:
+                    self._active = None
         self._notify("after_run", run, state)
 
         with self._lock:
-            if self._generations.get(key, 0) != generation:
+            if self._generation != generation:
                 # A /reset happened while this turn was running.  Keep the
                 # fresh conversation instead of resurrecting old history.
                 return ""
@@ -423,16 +425,10 @@ class ChatHandler:
             report = self.quality.evaluate(trajectory)
             efficiency = trajectory_metrics(trajectory)
         with self._lock:
-            self._last_metrics[key] = run.metrics
-            self._last_stop[key] = run.stop_reason
-            if report is None:
-                self._last_report.pop(key, None)
-            else:
-                self._last_report[key] = report
-            if efficiency is None:
-                self._last_efficiency.pop(key, None)
-            else:
-                self._last_efficiency[key] = efficiency
+            self._last_metrics = run.metrics
+            self._last_stop = run.stop_reason
+            self._last_report = report
+            self._last_efficiency = efficiency
 
         stored = list(history)
         stored.append(Message("user", inbound.content))
@@ -447,27 +443,27 @@ class ChatHandler:
             return reply
         return TurnReply(reply, delivered=delivered, report=report)
 
-    def cancel(self, session_key: str) -> bool:
-        """Ask a running turn to stop.  Returns whether one was running."""
+    def cancel(self, session_key: str | None = None) -> bool:
+        """Ask the running turn to stop.  Returns whether one was running."""
         with self._lock:
-            token = self._active.get(session_key)
+            token = self._active
         if token is None:
             return False
         token.cancel()
         if self.approvals is not None:
             # A turn blocked on a human must wake now, not at the timeout.
-            self.approvals.cancel(session_key)
+            self.approvals.cancel(UNIFIED_SESSION_KEY)
         return True
 
     def cancel_all(self) -> int:
         """Cancel every running turn, for a clean gateway shutdown."""
         with self._lock:
-            tokens = list(self._active.values())
-        for token in tokens:
+            token = self._active
+        if token is not None:
             token.cancel()
         if self.approvals is not None:
             self.approvals.cancel_all()
-        return len(tokens)
+        return 1 if token is not None else 0
 
     def handle_command(self, inbound: InboundMessage) -> str | None:
         """Answer a control command, or return ``None`` to let the agent run."""
@@ -488,27 +484,27 @@ class ChatHandler:
             return self.eval_report(inbound.session_key)
         return None
 
-    def last_report(self, session_key: str):
+    def last_report(self, session_key: str | None = None):
         """Return the latest evaluation report, if any."""
         with self._lock:
-            return self._last_report.get(session_key)
+            return self._last_report
 
-    def eval_report(self, session_key: str) -> str:
+    def eval_report(self, session_key: str | None = None) -> str:
         if self.quality is None:
             return "Quality evaluation is disabled in this configuration."
         report = self.last_report(session_key)
         if report is None:
-            return "No evaluation for this session yet."
+            return "No evaluation yet."
         return str(report)
 
-    def _status(self, session_key: str) -> str:
+    def _status(self, session_key: str | None = None) -> str:
         with self._lock:
-            metrics = self._last_metrics.get(session_key)
-            stop = self._last_stop.get(session_key, "")
-            report = self._last_report.get(session_key)
-            efficiency = self._last_efficiency.get(session_key)
+            metrics = self._last_metrics
+            stop = self._last_stop
+            report = self._last_report
+            efficiency = self._last_efficiency
         if metrics is None:
-            return "No run in this session yet."
+            return "No run yet."
         tokens = (
             f"{metrics.total_tokens} tokens"
             if metrics.total_tokens
@@ -540,27 +536,27 @@ class ChatHandler:
             f"{metrics.duration:.1f}s, {tokens}{suffix}"
         )
 
-    def reset(self, session_key: str) -> None:
-        """Forget one conversation, on disk as well as in memory."""
+    def reset(self, session_key: str | None = None) -> None:
+        """Forget the unified conversation, on disk as well as in memory."""
         with self._lock:
-            self._generations[session_key] = self._generations.get(session_key, 0) + 1
-        self.cancel(session_key)
+            self._generation += 1
+        self.cancel(UNIFIED_SESSION_KEY)
         with self._lock:
-            self._history.pop(session_key, None)
-            self._attachment_cache.pop(session_key, None)
+            self._history = []
+            self._attachment_cache = ""
             if self.sessions is not None:
-                self.sessions.clear(session_key)
+                self.sessions.clear(UNIFIED_SESSION_KEY)
 
-    def _load_history(self, key: str) -> list[Message]:
+    def _load_history(self, key: str = UNIFIED_SESSION_KEY) -> list[Message]:
         if self.sessions is not None:
-            return self.sessions.load(key)
-        return list(self._history.get(key, ()))
+            return self.sessions.load(UNIFIED_SESSION_KEY)
+        return list(self._history)
 
     def _store_history(self, key: str, messages: list[Message]) -> None:
         if self.sessions is not None:
-            self.sessions.save(key, messages)
+            self.sessions.save(UNIFIED_SESSION_KEY, messages)
         else:
-            self._history[key] = messages
+            self._history = list(messages)
 
     def _prompt(self) -> str:
         return static_prompt(self.system_prompt, memory=self.memory_tool is not None)
@@ -588,10 +584,9 @@ class ChatHandler:
 
     def _attachment_context(self, inbound: InboundMessage) -> str:
         attachments = getattr(inbound, "attachments", ())
-        key = inbound.session_key
         if not attachments:
             with self._lock:
-                return self._attachment_cache.get(key, "")
+                return self._attachment_cache
         if self.file_understander is None:
             return (
                 "## Attached files (dynamic)\n\n"
@@ -608,7 +603,7 @@ class ChatHandler:
             )
         context = self._fit_attachment_context(context)
         with self._lock:
-            self._attachment_cache[key] = context
+            self._attachment_cache = context
         return context
 
     def _fit_attachment_context(self, context: str) -> str:

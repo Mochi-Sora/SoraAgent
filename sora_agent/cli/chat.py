@@ -9,6 +9,7 @@ from typing import Any
 from .. import __version__
 from ..approval import ApprovalGate, AutoApprovalGate
 from ..channels.chat import CHAT_SYSTEM_PROMPT, ChatHandler
+from ..channels.sessions import UNIFIED_SESSION_KEY
 from ..channels.types import (
     STREAM_DELTA_KIND,
     STREAM_END_KIND,
@@ -145,7 +146,7 @@ def interactive(settings: Settings, secrets: dict[str, str]) -> int:
         "Commands: /reset, /status, /eval, /help, /exit. "
         "Ctrl-D also exits."
     )
-    session = "cli:local"
+    session = UNIFIED_SESSION_KEY
     try:
         while True:
             try:

@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import secrets
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 from .errors import ERROR_UNAUTHORIZED, ProtocolError
 
 SCOPE_CHAT = "chat"
+SCOPE_CHAT_READ = "chat:read"
+#: Deprecated alias kept for older clients and the 0.3.1 SoraDesk bridge.
 SCOPE_SESSIONS_READ = "sessions:read"
 SCOPE_MEMORY_READ = "memory:read"
 SCOPE_OBSERVE = "observe"
@@ -22,10 +24,24 @@ SCOPE_PLUGINS = "plugins"
 SCOPE_UPDATE = "update"
 SCOPE_ADMIN = "admin"
 
+LEGACY_SCOPE_ALIASES = {SCOPE_SESSIONS_READ: SCOPE_CHAT_READ}
+
+
+def normalize_scopes(scopes: Iterable[str]) -> frozenset[str]:
+    """Map deprecated scope names to their current equivalents."""
+    result: set[str] = set()
+    for scope in scopes:
+        if not isinstance(scope, str) or not scope.strip():
+            continue
+        cleaned = scope.strip()
+        result.add(LEGACY_SCOPE_ALIASES.get(cleaned, cleaned))
+    return frozenset(result)
+
+
 ALL_SCOPES = frozenset(
     {
         SCOPE_CHAT,
-        SCOPE_SESSIONS_READ,
+        SCOPE_CHAT_READ,
         SCOPE_MEMORY_READ,
         SCOPE_OBSERVE,
         SCOPE_OFFICE,
@@ -34,7 +50,7 @@ ALL_SCOPES = frozenset(
         SCOPE_ADMIN,
     }
 )
-DEFAULT_PAIRING_SCOPES = frozenset({SCOPE_CHAT, SCOPE_SESSIONS_READ, SCOPE_MEMORY_READ})
+DEFAULT_PAIRING_SCOPES = frozenset({SCOPE_CHAT, SCOPE_CHAT_READ, SCOPE_MEMORY_READ})
 
 PAIRING_TTL_MS = 5 * 60 * 1000
 
@@ -72,9 +88,10 @@ def allows(record: DeviceToken | None, required: frozenset[str] | set[str]) -> b
         return True
     if record is None or record.revoked:
         return False
-    if SCOPE_ADMIN in record.scopes:
+    scopes = normalize_scopes(record.scopes)
+    if SCOPE_ADMIN in scopes:
         return True
-    return required <= record.scopes
+    return normalize_scopes(required) <= scopes
 
 
 class TokenStore:
@@ -98,13 +115,22 @@ class TokenStore:
         record = DeviceToken(
             token=value,
             device=device,
-            scopes=frozenset(scopes),
+            scopes=normalize_scopes(scopes),
             expires_at=expires_at,
         )
         self._tokens[value] = record
         return record
 
     def register(self, record: DeviceToken) -> None:
+        scopes = normalize_scopes(record.scopes)
+        if scopes != record.scopes:
+            record = DeviceToken(
+                token=record.token,
+                device=record.device,
+                scopes=scopes,
+                expires_at=record.expires_at,
+                revoked=record.revoked,
+            )
         self._tokens[record.token] = record
 
     def authenticate(self, token: str) -> DeviceToken | None:
@@ -113,6 +139,16 @@ class TokenStore:
             return None
         if record.expires_at is not None and record.expires_at <= self._now():
             return None
+        scopes = normalize_scopes(record.scopes)
+        if scopes != record.scopes:
+            record = DeviceToken(
+                token=record.token,
+                device=record.device,
+                scopes=scopes,
+                expires_at=record.expires_at,
+                revoked=record.revoked,
+            )
+            self._tokens[token] = record
         return record
 
     def revoke(self, token: str) -> bool:
@@ -141,7 +177,7 @@ class TokenStore:
             expires_at=self._now() + ttl_ms,
             token=f"dev-{secrets.token_urlsafe(24)}",
             device=device,
-            scopes=frozenset(scopes),
+            scopes=normalize_scopes(scopes),
         )
         self._pending[code] = challenge
         return challenge
@@ -179,9 +215,11 @@ class TokenStore:
 __all__ = [
     "ALL_SCOPES",
     "DEFAULT_PAIRING_SCOPES",
+    "LEGACY_SCOPE_ALIASES",
     "PAIRING_TTL_MS",
     "SCOPE_ADMIN",
     "SCOPE_CHAT",
+    "SCOPE_CHAT_READ",
     "SCOPE_MEMORY_READ",
     "SCOPE_OBSERVE",
     "SCOPE_OFFICE",
@@ -192,5 +230,6 @@ __all__ = [
     "PairingChallenge",
     "TokenStore",
     "allows",
+    "normalize_scopes",
     "now_ms",
 ]

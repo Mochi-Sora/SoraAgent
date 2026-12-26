@@ -15,6 +15,7 @@ from sora_agent.channels.googlechat.transport import (
     GoogleChatError,
     UrllibGoogleChatTransport,
 )
+from sora_agent.channels.sessions import UNIFIED_SESSION_KEY
 from sora_agent.channels.types import OutboundMessage
 
 
@@ -95,7 +96,7 @@ def test_parse_event_prefers_argument_text_and_thread():
     message = parse_event(_event())
     assert message is not None
     assert message.content == "hello"
-    assert message.session_key == "googlechat:spaces/S:spaces/S/threads/T"
+    assert message.session_key == UNIFIED_SESSION_KEY
     assert message.metadata["thread_name"] == "spaces/S/threads/T"
 
 

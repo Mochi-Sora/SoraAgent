@@ -326,9 +326,6 @@ def parse_event(
         "user": user,
     }
     metadata = {key: value for key, value in metadata.items() if value is not None}
-    session_key = (
-        f"slack:{channel}:{thread_ts}" if thread_ts else f"slack:{channel}"
-    )
     return InboundMessage(
         channel="slack",
         sender_id=str(user),
@@ -337,7 +334,6 @@ def parse_event(
         media=[item.file_id for item in attachments],
         attachments=attachments,
         metadata=metadata,
-        session_key_override=session_key,
     )
 
 

@@ -247,7 +247,6 @@ def parse_activity(activity: Any, app_id: str = "") -> InboundMessage | None:
         media=[item.file_id for item in attachments],
         attachments=attachments,
         metadata=metadata,
-        session_key_override=f"teams:{conversation_id}",
     )
 
 

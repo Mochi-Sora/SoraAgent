@@ -183,7 +183,6 @@ def parse_event(event: Any) -> InboundMessage | None:
         media=[item.filename for item in attachments],
         attachments=attachments,
         metadata=metadata,
-        session_key_override=f"signal:{chat_id}",
     )
 
 

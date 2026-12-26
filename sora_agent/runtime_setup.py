@@ -243,6 +243,14 @@ def state_root_path(settings: Settings) -> Path:
     return Path(root).expanduser() if root else Path.home() / ".sora_agent" / "state"
 
 
+def memory_daily_dir(settings: Settings) -> Path:
+    """Return the daily-memory directory used by the memory subsystem."""
+    configured = os.getenv("SORA_MEMORY_ROOT", "").strip()
+    root = configured or settings.paths.memory_root
+    base = Path(root).expanduser() if root else Path.home() / ".sora_agent"
+    return base / "memory" / "daily"
+
+
 def build_state(settings: Settings, session_key: str) -> Any:
     """Build a session-state manager, or return ``None`` when disabled."""
     if not feature_enabled(settings, "state", "SORA_STATE"):
@@ -267,11 +275,22 @@ def build_calendar(settings: Settings) -> Any:
 def build_sessions(settings: Settings) -> Any:
     if not feature_enabled(settings, "sessions", "SORA_SESSIONS"):
         return None
-    from .channels.sessions import SessionStore
+    from .channels.sessions import SessionStore, migrate_legacy_sessions
 
     configured = os.getenv("SORA_SESSIONS_ROOT", "").strip()
     root = configured or settings.paths.sessions_root
-    return SessionStore(Path(root).expanduser() if root else None)
+    store = SessionStore(Path(root).expanduser() if root else None)
+    try:
+        migrate_legacy_sessions(
+            store,
+            daily_dir=memory_daily_dir(settings),
+            state_root=state_root_path(settings),
+        )
+    except Exception:
+        import logging
+
+        logging.getLogger(__name__).exception("legacy session migration failed")
+    return store
 
 
 def resolve_web_search(settings: Settings, secrets: Mapping[str, str] | None) -> Any:

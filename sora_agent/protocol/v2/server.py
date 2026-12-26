@@ -19,14 +19,15 @@ from .auth import (
     DEFAULT_PAIRING_SCOPES,
     SCOPE_ADMIN,
     SCOPE_CHAT,
+    SCOPE_CHAT_READ,
     SCOPE_MEMORY_READ,
     SCOPE_OBSERVE,
     SCOPE_OFFICE,
     SCOPE_PLUGINS,
-    SCOPE_SESSIONS_READ,
     SCOPE_UPDATE,
     DeviceToken,
     TokenStore,
+    normalize_scopes,
     now_ms,
 )
 from .capabilities import (
@@ -584,7 +585,7 @@ class ProtocolServer:
         return frozenset(
             {
                 "chat": {SCOPE_CHAT},
-                "sessions": {SCOPE_SESSIONS_READ},
+                "sessions": {SCOPE_CHAT_READ},
                 "memory": {SCOPE_MEMORY_READ},
                 "events": {SCOPE_OBSERVE},
                 "plugins": {SCOPE_PLUGINS},
@@ -1199,19 +1200,23 @@ class ProtocolServer:
 def _session_allows(session: Session, required: frozenset[str] | set[str]) -> bool:
     if not required:
         return True
-    if SCOPE_ADMIN in session.scopes:
+    scopes = normalize_scopes(session.scopes)
+    if SCOPE_ADMIN in scopes:
         return True
-    return frozenset(required) <= session.scopes
+    return normalize_scopes(required) <= scopes
 
 
 def _clamp_token(record: DeviceToken, cap: frozenset[str]) -> DeviceToken:
     """Intersect a stored token with a product's scope cap."""
-    if cap == ALL_SCOPES or record.scopes <= cap:
+    scopes = normalize_scopes(record.scopes)
+    if cap != ALL_SCOPES:
+        scopes = scopes & cap
+    if scopes == record.scopes:
         return record
     return DeviceToken(
         token=record.token,
         device=record.device,
-        scopes=record.scopes & cap,
+        scopes=scopes,
         expires_at=record.expires_at,
         revoked=record.revoked,
     )

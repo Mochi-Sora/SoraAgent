@@ -16,6 +16,7 @@ from sora_agent.channels.approval import (
     render_request,
 )
 from sora_agent.channels.bus import MessageBus
+from sora_agent.channels.sessions import UNIFIED_SESSION_KEY
 from sora_agent.channels.types import InboundMessage
 
 
@@ -47,7 +48,7 @@ async def _join(worker: threading.Thread, timeout: float = 2.0) -> None:
 
 def _pending(**overrides) -> PendingApproval:
     values: dict[str, Any] = {
-        "session_key": "telegram:42",
+        "session_key": UNIFIED_SESSION_KEY,
         "action": "cancel_order",
         "detail": 'ACTION: cancel_order(order_id="PO-1")',
         "channel": "telegram",
@@ -234,7 +235,7 @@ def test_callback_from_a_topic_without_a_session_key_still_resolves():
         approved: list[bool] = []
         worker = threading.Thread(
             target=lambda: approved.append(
-                broker.request(_pending(session_key="telegram:42:9"))
+                broker.request(_pending(session_key=UNIFIED_SESSION_KEY))
             )
         )
         worker.start()
@@ -358,7 +359,7 @@ def test_second_request_for_the_same_session_fails_closed():
     assert asyncio.run(scenario()) == [False, False]
 
 
-def test_cancel_denies_only_that_session_s_pending_request():
+def test_cancel_denies_the_unified_pending_request():
     async def scenario():
         bus = MessageBus()
         broker = ApprovalBroker(bus, timeout=5.0)
@@ -369,8 +370,8 @@ def test_cancel_denies_only_that_session_s_pending_request():
         )
         worker.start()
         await asyncio.wait_for(bus.next_outbound(), 2)
-        cancelled = broker.cancel("telegram:42")
-        repeat = broker.cancel("telegram:42")
+        cancelled = broker.cancel(UNIFIED_SESSION_KEY)
+        repeat = broker.cancel(UNIFIED_SESSION_KEY)
         await _join(worker)
         return cancelled, repeat, outcome
 

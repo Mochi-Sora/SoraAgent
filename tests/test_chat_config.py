@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from sora_agent.approval import AutoApprovalGate
 from sora_agent.channels.chat import ChatHandler
-from sora_agent.channels.sessions import SessionStore
+from sora_agent.channels.sessions import UNIFIED_SESSION_KEY, SessionStore
 from sora_agent.channels.types import InboundMessage
 from sora_agent.files import Attachment, FileUnderstander
 from sora_agent.providers import Message, ModelTurn, ToolCall
@@ -222,8 +222,8 @@ def test_reset_during_a_turn_discards_the_late_reply_and_history():
     reply = handler.handle(_inbound("hello"))
 
     assert reply == ""
-    assert handler._load_history("cli:42") == []
-    assert handler._attachment_cache == {}
+    assert handler._load_history() == []
+    assert handler._attachment_cache == ""
 
 
 def test_reset_increments_the_generation_counter():
@@ -232,7 +232,7 @@ def test_reset_increments_the_generation_counter():
     handler.reset("cli:42")
     handler.reset("cli:42")
 
-    assert handler._generations["cli:42"] == 2
+    assert handler._generation == 2
 
 
 # ---------------------------------------------------------------------------
@@ -301,7 +301,7 @@ def test_quality_on_records_a_report():
 
 def test_handler_trims_persisted_history_to_the_context_window(tmp_path):
     store = SessionStore(tmp_path / "sessions")
-    key = "cli:42"
+    key = UNIFIED_SESSION_KEY
     history = [
         Message(
             "user" if index % 2 == 0 else "assistant",
@@ -332,7 +332,7 @@ def test_handler_trims_persisted_history_to_the_context_window(tmp_path):
 
 def test_handler_keeps_full_history_when_no_window_is_configured(tmp_path):
     store = SessionStore(tmp_path / "sessions")
-    key = "cli:42"
+    key = UNIFIED_SESSION_KEY
     history = [
         Message("user", f"message {index}: " + "x" * 600)
         for index in range(30)
@@ -354,7 +354,7 @@ def test_handler_keeps_full_history_when_no_window_is_configured(tmp_path):
     assert len(provider.calls[0]) == len(history) + 2
 
 
-def test_state_is_injected_into_the_system_block_and_isolated_by_chat(
+def test_state_is_injected_into_the_system_block_and_shared_by_chat(
     tmp_path,
 ) -> None:
     provider = PlainProvider("ok")
@@ -384,14 +384,18 @@ def test_state_is_injected_into_the_system_block_and_isolated_by_chat(
         assert sent[2].role == "user"
 
     states = sorted((tmp_path / "state").glob("*.state.md"))
-    assert len(states) == 2
-    contents = [path.read_text(encoding="utf-8") for path in states]
-    assert any("first goal" in content for content in contents)
-    assert any("second goal" in content for content in contents)
+    assert len(states) == 1
+    content = states[0].read_text(encoding="utf-8")
+    assert "first goal" in content
+    # The second turn sees the first turn's history because the conversation
+    # is unified, and keeps using the same state document.
+    assert any(
+        message.content == "first goal" for message in provider.calls[1]
+    )
 
-    # Reusing a chat reuses its state file, not the other chat's file.
+    # Follow-up turns keep using the same unified state document.
     handler.handle(_inbound("follow-up", chat="a"))
-    assert len(list((tmp_path / "state").glob("*.state.md"))) == 2
+    assert len(list((tmp_path / "state").glob("*.state.md"))) == 1
 
 
 def test_chat_handler_derives_a_principal_from_sender_and_channel() -> None:

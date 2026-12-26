@@ -16,14 +16,18 @@ import pytest
 
 from sora_agent.protocol.v2 import (
     ALL_SCOPES,
+    CAP_CHAT_HISTORY,
     CLOSE_PROTOCOL_ERROR,
+    DEFAULT_PAIRING_SCOPES,
     ERROR_BAD_REQUEST,
     ERROR_UNAUTHORIZED,
     PROTOCOL_VERSION,
     SCOPE_ADMIN,
     SCOPE_CHAT,
+    SCOPE_CHAT_READ,
     SCOPE_OBSERVE,
     SCOPE_UPDATE,
+    DeviceToken,
     EventFrame,
     ProtocolError,
     ProtocolServer,
@@ -161,6 +165,29 @@ def test_token_scopes() -> None:
     assert not allows(token, {SCOPE_UPDATE})
     admin = TokenStore(now=lambda: 1_000).issue("device", {SCOPE_ADMIN})
     assert allows(admin, {SCOPE_UPDATE})
+
+
+def test_chat_history_capability() -> None:
+    assert CAP_CHAT_HISTORY == "chat.history"
+    assert SCOPE_CHAT_READ in DEFAULT_PAIRING_SCOPES
+
+
+def test_legacy_sessions_read_scope_is_aliased_to_chat_read() -> None:
+    store = TokenStore(now=lambda: 1_000)
+    issued = store.issue("device", {"sessions:read"})
+    assert issued.scopes == frozenset({SCOPE_CHAT_READ})
+    store.register(
+        DeviceToken(
+            token="legacy-token",
+            device="device",
+            scopes=frozenset({"sessions:read"}),
+        )
+    )
+    record = store.authenticate("legacy-token")
+    assert record is not None
+    assert record.scopes == frozenset({SCOPE_CHAT_READ})
+    assert allows(record, {SCOPE_CHAT_READ})
+    assert allows(record, {"sessions:read"})
 
 
 def test_pairing_store() -> None:

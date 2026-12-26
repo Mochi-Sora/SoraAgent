@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from sora_agent.channels.bus import MessageBus
+from sora_agent.channels.sessions import UNIFIED_SESSION_KEY
 from sora_agent.channels.signal.config import SignalConfig, from_settings
 from sora_agent.channels.signal.runtime import SignalChannel, parse_event
 from sora_agent.channels.signal.transport import (
@@ -99,7 +100,7 @@ def test_parse_event_maps_direct_and_group_messages():
     direct = parse_event(_event())
     assert direct is not None
     assert direct.content == "hello"
-    assert direct.session_key == "signal:+15550002"
+    assert direct.session_key == UNIFIED_SESSION_KEY
 
     group = parse_event(
         _event(groupInfo={"groupId": "group-1", "groupName": "Team"})

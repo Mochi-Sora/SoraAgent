@@ -11,6 +11,7 @@ import pytest
 
 from sora_agent.channels.approval import ApprovalBroker
 from sora_agent.channels.bus import MessageBus
+from sora_agent.channels.sessions import UNIFIED_SESSION_KEY
 from sora_agent.channels.teams.config import TeamsConfig, from_settings
 from sora_agent.channels.teams.runtime import TeamsChannel, parse_activity
 from sora_agent.channels.teams.transport import TeamsError, UrllibTeamsTransport
@@ -107,7 +108,7 @@ def test_parse_activity_strips_mentions_and_keeps_service_url():
     message = parse_activity(_activity(), "app")
     assert message is not None
     assert message.content == "hello"
-    assert message.session_key == "teams:c1"
+    assert message.session_key == UNIFIED_SESSION_KEY
     assert message.metadata["service_url"] == "https://smba.example"
 
 

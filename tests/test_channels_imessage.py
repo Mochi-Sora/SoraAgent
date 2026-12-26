@@ -15,6 +15,7 @@ from sora_agent.channels.imessage.transport import (
     IMessageError,
     UrllibIMessageTransport,
 )
+from sora_agent.channels.sessions import UNIFIED_SESSION_KEY
 from sora_agent.channels.types import InboundMessage, OutboundMessage
 
 
@@ -113,7 +114,7 @@ def test_parse_event_maps_text_and_chat_guid():
     message = parse_event(_payload())
     assert message is not None
     assert message.content == "hello"
-    assert message.session_key == "imessage:iMessage;-;+15550001"
+    assert message.session_key == UNIFIED_SESSION_KEY
     assert message.sender_id == "+15550001"
 
 

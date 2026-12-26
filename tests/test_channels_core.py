@@ -18,6 +18,7 @@ from sora_agent.channels.cli import main as cli_main
 from sora_agent.channels.manager import ChannelManager
 from sora_agent.channels.manifest import ChannelPlugin
 from sora_agent.channels.registry import discover_plugins, load_plugin
+from sora_agent.channels.sessions import UNIFIED_SESSION_KEY
 from sora_agent.channels.types import InboundMessage, OutboundMessage
 from sora_agent.eval import EvalReport, QualityGate
 from sora_agent.providers import ModelTurn, ToolCall
@@ -105,7 +106,7 @@ def test_handle_message_publishes_inbound():
     accepted, message = asyncio.run(scenario())
     assert accepted is True
     assert message.channel == "fake"
-    assert message.session_key == "fake:42"
+    assert message.session_key == UNIFIED_SESSION_KEY
     assert message.metadata == {"message_id": 7}
 
 
@@ -121,9 +122,9 @@ def test_handle_message_denies_and_publishes_nothing():
     assert pending == 0
 
 
-def test_session_key_override_wins():
+def test_session_key_override_is_ignored():
     message = InboundMessage("telegram", "9", "42", "hi", session_key_override="t:1:2")
-    assert message.session_key == "t:1:2"
+    assert message.session_key == UNIFIED_SESSION_KEY
 
 
 # ---------------------------------------------------------------------------
@@ -505,7 +506,7 @@ def test_chat_handler_recalls_memory_first():
     handler = ChatHandler(provider, memory=memory, max_steps=3)
 
     assert handler.handle(_inbound("hi")) == "answered"
-    assert memory.before == [("hi", "fake:42")]
+    assert memory.before == [("hi", UNIFIED_SESSION_KEY)]
     assert len(memory.after) == 1
     assert memory.after[0].final_answer == "answered"
     assert memory.tool_obj.queries == ["hi"]

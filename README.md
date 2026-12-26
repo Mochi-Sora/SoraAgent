@@ -7,7 +7,7 @@
 <p align="center"><strong>The self-hosted agent runtime that stays small, explicit, and yours.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/Mochi-Sora/SoraAgent/releases"><img src="https://img.shields.io/badge/version-0.5.5-1f6feb" alt="Version 0.5.5"></a>
+  <a href="https://github.com/Mochi-Sora/SoraAgent/releases"><img src="https://img.shields.io/badge/version-0.5.6-1f6feb" alt="Version 0.5.6"></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.11%2B-3776ab" alt="Python 3.11+"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-2ea44f" alt="AGPL-3.0-only"></a>
   <a href="https://github.com/Mochi-Sora/SoraAgent-Benchmarks"><img src="https://img.shields.io/badge/live%20benchmark%20%C2%B7%200.5.4-90.6%2F100-6f42c1" alt="Live benchmark 90.6/100 on SoraAgent 0.5.4"></a>
@@ -21,7 +21,7 @@
   <a href="./CHANGELOG.md">Changelog</a>
 </p>
 
-**SoraAgent is a model-agnostic Python agent runtime for people who want to understand, audit, and own the loop.** You bring a chat model; SoraAgent gives it tools, files, chat channels, persistent identity and memory, a calendar, a per-session state document, and a native desktop client — with approval and quality gates around consequential work. It runs on your machine or your server.
+**SoraAgent is a model-agnostic Python agent runtime for people who want to understand, audit, and own the loop.** You bring a chat model; SoraAgent gives it tools, files, chat channels, persistent identity and memory, a calendar, a persistent state document, and a native desktop client — with approval and quality gates around consequential work. It runs on your machine or your server.
 
 > **Benchmark status:** the public live scoreboard's latest run is **90.6/100 on SoraAgent 0.5.4** (15 suites, 116 runs, 18/18 gates passed). The harness is now **v0.12.1** (14 capability suites + 1 conformance suite, 18 gates, 54/54 conformance checks).
 
@@ -31,7 +31,7 @@
 
 - a small Python framework plus a CLI (`sora`), gateway (`sora-gateway`), and memory CLI (`sora-memory`);
 - a model/tool loop with human approval, lazy tool discovery, and a non-executional quality gate;
-- a long-running personal agent with `USER.md` / `SOUL.md` identity, session state, daily memory, and CortexDB-backed long-term memory;
+- a long-running personal agent with `USER.md` / `SOUL.md` identity, conversation state, daily memory, and CortexDB-backed long-term memory;
 - reachable from ten chat protocols or the [SoraDesk](https://github.com/Mochi-Sora/SoraDesk) desktop app;
 - standard-library-only at its core, with optional `openai`, `memory`, `cli`, `files`, `http`, and `scientific` extras.
 
@@ -65,8 +65,8 @@
 - run a model/tool loop with native tool calls, streaming, retries, cancellation, and bounded results;
 - discover tools lazily instead of dumping every schema into every prompt;
 - read, write, patch, and search files; run shell commands and background processes; execute Python; search and extract the web; delegate to subagents and persistent specialists;
-- hold a persistent identity, session state, calendar, daily logs, and consolidated long-term memory across runs;
-- serve ten chat transports with per-session history and chat-native approvals;
+- hold a persistent identity, conversation state, calendar, daily logs, and consolidated long-term memory across runs;
+- serve ten chat transports with one unified conversation history and chat-native approvals;
 - expose the same runtime to a native Tauri desktop client over a local or remote protocol;
 - run deterministic edge-case and live-model benchmarks rather than relying on vibes.
 
@@ -75,7 +75,7 @@
 - **Small core, explicit edges.** The loop is readable; safety and quality live in gates you can inspect.
 - **Model freedom.** Use OpenAI, Azure, DeepSeek, Qwen, or any OpenAI-compatible endpoint.
 - **Chat-native.** One agent, ten transports, one persistent memory.
-- **State that survives.** Identity, session state, daily memory, and a dreaming consolidation pass.
+- **State that survives.** Identity, conversation state, daily memory, and a dreaming consolidation pass.
 - **Own the stack.** Local files, local process, AGPL-3.0-only.
 
 ## Quick taste
@@ -110,7 +110,7 @@ No model key yet? Choose the offline mock provider in setup and try the full loo
 13. [Optional trajectory judge](#optional-trajectory-judge)
 14. [Clock](#clock)
 15. [Calendar](#calendar)
-16. [Session state](#session-state)
+16. [Conversation state](#conversation-state)
 17. [Identity (USER.md / SOUL.md)](#identity-usermd--soulmd)
 18. [Memory (CortexDB)](#memory-cortexdb)
 19. [Chat channels and the gateway](#chat-channels-and-the-gateway)
@@ -156,13 +156,13 @@ No model key yet? Choose the offline mock provider in setup and try the full loo
 **macOS / Linux**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.5/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.6/install.sh | bash
 ```
 
 **Windows (PowerShell)**
 
 ```powershell
-irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.5/install.ps1 | iex
+irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.6/install.ps1 | iex
 ```
 
 Windows PowerShell 5.1 or newer; installs per-user. The macOS/Linux installer
@@ -187,7 +187,7 @@ SoraDesk can be used alongside Telegram or any other channel. Pass `--with-bridg
 `SORA_BRIDGE=install|skip`) to pre-answer the bridge prompt, for example:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.5/install.sh \
+curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.6/install.sh \
   | bash -s -- --mode recommended --with-bridge
 ```
 
@@ -219,28 +219,28 @@ Common options:
 
 ```bash
 # Install and start Recommended Setup (everything on)
-curl -fsSL .../v0.5.5/install.sh | bash -s -- --mode recommended
+curl -fsSL .../v0.5.6/install.sh | bash -s -- --mode recommended
 
 # Install and start Advanced Setup (optional subsystems off)
-curl -fsSL .../v0.5.5/install.sh | bash -s -- --mode advanced
+curl -fsSL .../v0.5.6/install.sh | bash -s -- --mode advanced
 
 # Install only; run `sora setup` yourself later
-curl -fsSL .../v0.5.5/install.sh | bash -s -- --no-setup
+curl -fsSL .../v0.5.6/install.sh | bash -s -- --no-setup
 
 # Do not touch system packages; fail if a prerequisite is missing
-curl -fsSL .../v0.5.5/install.sh | bash -s -- --no-deps
+curl -fsSL .../v0.5.6/install.sh | bash -s -- --no-deps
 
 # Core package only (no optional extras; no `sora` wizard)
-curl -fsSL .../v0.5.5/install.sh | SORA_EXTRAS=none bash
+curl -fsSL .../v0.5.6/install.sh | SORA_EXTRAS=none bash
 
 # Select a branch or release tag (the v prefix is optional)
-curl -fsSL .../v0.5.5/install.sh | bash -s -- --version main
+curl -fsSL .../v0.5.6/install.sh | bash -s -- --version main
 
 # Install from a local checkout
 ./install.sh --source .
 
 # Uninstall (add --purge to delete ~/.sora_agent data as well)
-curl -fsSL .../v0.5.5/install.sh | bash -s -- --uninstall
+curl -fsSL .../v0.5.6/install.sh | bash -s -- --uninstall
 ```
 
 On Windows, set options through environment variables before `irm ... | iex`
@@ -248,8 +248,8 @@ On Windows, set options through environment variables before `irm ... | iex`
 parameters:
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.5/install.ps1))) -Mode recommended
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.5/install.ps1))) -Version main -NoSetup
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.6/install.ps1))) -Mode recommended
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.6/install.ps1))) -Version main -NoSetup
 ```
 
 | Option | Environment variable | Default |
@@ -352,10 +352,10 @@ The first screen offers exactly two paths:
 | Mode | What it does |
 | --- | --- |
 | **Recommended Setup** | Everything on and tuned for daily use. Asks only for the channel, main model, agent name/icon, temperature, and personality, then shows a review you can edit. |
-| **Advanced Setup (tinker with caution)** | Every optional subsystem starts **off**, including long-term memory (daily-only consolidation remains available), file understanding, identity, clock, calendar, sessions, streaming, approval prompts, and quality evaluation. Each section can be edited individually and ends with an explicit save confirmation. |
+| **Advanced Setup (tinker with caution)** | Every optional subsystem starts **off**, including long-term memory (daily-only consolidation remains available), file understanding, identity, clock, calendar, conversation history, streaming, approval prompts, and quality evaluation. Each section can be edited individually and ends with an explicit save confirmation. |
 
 Recommended Setup writes full long-term memory (including the CortexDB
-sidecar), file understanding, identity, clock, calendar, sessions, streaming,
+sidecar), file understanding, identity, clock, calendar, conversation history, streaming,
 approval prompts, quality evaluation, keyless DuckDuckGo web search, and limits
 of 12 steps / 80 turns / 60 s timeouts / 3 retries.
 
@@ -564,7 +564,7 @@ The layers are intentionally separable:
 | Judge | `sora_agent/judge.py` | Optional sampled, calibrated, advisory trajectory judge. |
 | Channels | `sora_agent/channels/` | Buses, manager, chat handler, sessions, approvals, ten transports, plugin discovery. |
 | Memory | `sora_agent/memory/` | Daily verbatim store, CortexDB client/sidecar, recall, dreaming, backups. |
-| Model-facing extras | `clock.py`, `calendar.py`, `identity*.py`, `state*.py` | Time, schedule, persona/profile, session state. |
+| Model-facing extras | `clock.py`, `calendar.py`, `identity*.py`, `state*.py` | Time, schedule, persona/profile, conversation state. |
 | Ancillary | `isolation.py`, `rag.py` | Process-isolated tool calls; a minimal retriever protocol. |
 
 ### `Agent` options
@@ -734,7 +734,7 @@ From the outermost call inwards:
 ```
 ClockProvider (applied last, current time)
     └─► IdentityProvider (USER/SOUL)
-            └─► StatefulProvider (optional, session state)
+            └─► StatefulProvider (optional, conversation state)
                     └─► your base provider
 ```
 
@@ -831,7 +831,7 @@ only registered when the opt-in auto-create setting is on.
 | `process_manage` | List/poll/log/wait/kill/write background processes | yes |
 | `web_search` | Search via DuckDuckGo (default), Tavily, Brave, or a custom endpoint | no |
 | `web_extract` | Fetch a public HTTP(S) page as readable text | no |
-| `todo_list` | Per-session task list | no |
+| `todo_list` | Conversation task list | no |
 | `clarify` | Ask the user 1-5 questions when blocked | no |
 | `execute_code` | Run Python with a timeout (stdlib core; optional `requests`/`numpy`) | yes |
 | `delegate_task` | Run isolated child agents and return summaries | no |
@@ -1024,14 +1024,14 @@ Behavior details:
 - A timeout (default 300 s in the gateway) **denies** the request.
 - Button presses carry an `approval_id`; a button from an older prompt cannot
   decide a newer request. The token also resolves topic prompts whose callback
-  arrives without a session key.
+  arrives without a conversation key.
 - Approval prompts keep the Telegram forum topic (`message_thread_id`). The
   button spinner is acknowledged only after the broker consumes the callback;
   stale buttons answer "This approval is no longer active" and keep their
   keyboard instead of claiming approval.
-- `/reset` cancels a turn that is still running and bumps the session
-  generation, so a late reply cannot resurrect the old history. `/cancel`
-  releases a worker blocked on an approval immediately.
+- `/reset` cancels a turn that is still running and bumps the
+  conversation generation, so a late reply cannot resurrect the old history.
+  `/cancel` releases a worker blocked on an approval immediately.
 - `/cancel` and gateway shutdown release blocked approvals immediately.
 
 ## Quality gate and evaluation
@@ -1182,25 +1182,25 @@ disable with `calendar=False` or point at another file with
 `calendar_db="/path/to.db"` (also `--no-calendar` / `--calendar-db` on the
 gateway).
 
-## Session state
+## Conversation state
 
-`state.py` is a self-contained, session-scoped persistent state document — the
-agent's cumulative working memory for one conversation. It uses only the
-standard library and knows nothing about the loop; `state_provider.py` is the
-single adapter.
+`state.py` is a self-contained, conversation-scoped persistent state document —
+the agent's cumulative working memory for the unified conversation. It uses only
+the standard library and knows nothing about the loop; `state_provider.py` is
+the single adapter.
 
 State is enabled by default for the shipped chat surfaces: `sora chat`,
-`sora-gateway`, and the SoraDesk bridge create one `StateManager` per
-conversation. The manager uses a hashed runtime session id, so a channel key
-such as `telegram:12345` is safe as a filename. Direct library users can still
-opt in explicitly with `StatefulProvider`.
+`sora-gateway`, and the SoraDesk bridge share one `StateManager` for the
+unified conversation. The manager uses a hashed conversation key, so
+`desktop:main` is safe as a filename. Direct library users can still opt in
+explicitly with `StatefulProvider`.
 
 - **Configuration**: `features.state` (default `true`), `paths.state_root`, or
   `SORA_STATE` / `SORA_STATE_ROOT`. The default root is
   `~/.sora_agent/state`.
-- **Storage**: `<hashed-session-id>.state.md` under the state root. Writes are
+- **Storage**: `<hashed-conversation-id>.state.md` under the state root. Writes are
   atomic (`fsync` + `os.replace`, 0600 files, 0700 root); the previous valid
-  document is kept as `<session_id>.state.md.bak`.
+  document is kept as `<conversation_id>.state.md.bak`.
 - **Visibility**: the current document is inserted into the leading system
   message block, before the conversation, together with its state-file path.
   `sora doctor` reports whether state is on and which root is used.
@@ -1512,9 +1512,9 @@ firewall always redacts against the updated profile.
 | `InboundMessage` / `OutboundMessage` | Channel-agnostic payloads (channel, sender, chat, content, media `file_id`s, metadata). |
 | `MessageBus` | Two asyncio queues (inbound/outbound) so a slow platform never blocks the model loop. |
 | `BaseChannel` | Transport ABC: `start()` (blocks), `stop()` (idempotent), `send()`, an optional typing indicator, `supports_streaming` (edit a live message as text arrives), plus the shared `allow_from` authorization rule (`"*"` allows everyone; an empty list denies everyone — a token is not an access policy). |
-| `ChannelManager` | Supervises channels, dispatches commands, runs turns in tasks with per-session locks, bounds the pending-turn queue (default 32) and rate-limits each session (default 20 turns/minute), answers control commands, delivers outbound with retries. If a channel dies, the gateway shuts down rather than half-serving. |
-| `ChatHandler` | Per-session history, run assembly, streaming, cancellation, `/status`, `/eval`, `/reset`, `/cancel`. |
-| `SessionStore` | Durable JSON conversation history, one hashed file per session under `~/.sora_agent/sessions` (override `SORA_SESSIONS_ROOT`). History is trimmed to `max_turns * 2` messages (default 40 turns). |
+| `ChannelManager` | Supervises channels, dispatches commands, runs turns in tasks with a conversation-wide lock, bounds the pending-turn queue (default 32) and rate-limits the unified conversation (default 20 turns/minute), answers control commands, delivers outbound with retries. If a channel dies, the gateway shuts down rather than half-serving. |
+| `ChatHandler` | Unified conversation history, run assembly, streaming, cancellation, `/status`, `/eval`, `/reset`, `/cancel`. |
+| `SessionStore` | Durable JSON conversation history: one unified version-1 record (`desktop:main`) under `~/.sora_agent/sessions` (override `SORA_SESSIONS_ROOT`). Legacy per-session files are archived under `sessions/archive/` on first run. History is trimmed to `max_turns * 2` messages (default 40 turns). |
 | `ApprovalBroker` / `ChannelApprovalGate` | Chat-based approvals (see [Human approval](#human-approval)). |
 
 ### Built-in channels
@@ -1576,8 +1576,8 @@ platform-sized chunks that prefer natural breaks.
   the approval is no longer active and keep their keyboard. Replies by text must
   be `approve` or `reject` (or their listed inflections); `yes` / `no` and other
   ambiguous replies are forwarded to the agent as ordinary messages.
-- **Topics**: a `message_thread_id` scopes the session to
-  `telegram:<chat>:<thread>`.
+- **Topics**: a `message_thread_id` keeps replies in their forum topic but no
+  longer splits conversation history; there is one unified session.
 - **Config**: `SORA_TELEGRAM_TOKEN` (required), `SORA_TELEGRAM_ALLOW_FROM`
   (comma-separated user ids, or `*`), `SORA_TELEGRAM_API_BASE`,
   `SORA_TELEGRAM_POLL_TIMEOUT`, `SORA_TELEGRAM_REQUEST_TIMEOUT`,
@@ -1844,7 +1844,7 @@ deployments behave exactly as before. Flags and `SORA_*` variables still win.
 | `--model` | provider default | Model id; overrides `OPENAI_MODEL` style variables. |
 | `--temperature` | provider default | Sampling temperature; overrides `SORA_TEMPERATURE`. |
 | `--max-steps` | `8` | Tool steps per turn. |
-| `--max-turns` | `40` | Conversation turns kept per session. |
+| `--max-turns` | `40` | Conversation turns kept. |
 | `--no-sessions` | off | Keep history in memory only. |
 | `--provider-timeout` | `30` | Provider request timeout (s). |
 | `--provider-retries` | `2` | Provider retries. |
@@ -1927,7 +1927,7 @@ Command-line flags override all of these. The same precedence applies to
 | `SORA_IDENTITY`, `SORA_IDENTITY_ROOT`, `SORA_IDENTITY_RETENTION`, `SORA_IDENTITY_MAX_REPAIRS` | Identity | on, `~/.sora_agent/identity`, 3, 2 |
 | `SORA_MEMORY`, `SORA_MEMORY_ROOT`, and all `SORA_MEMORY_*` knobs | Memory | on, `~/.sora_agent` |
 | `SORA_CALENDAR_DB` | Calendar | `~/.sora_agent/calendar.db` |
-| `SORA_SESSIONS_ROOT` | Chat sessions | `~/.sora_agent/sessions` |
+| `SORA_SESSIONS_ROOT` | Conversation history | `~/.sora_agent/sessions` |
 | `SORA_TOOLPACK`, `SORA_TOOLPACK_ROOT`, `SORA_TOOLPACK_ROOTS`, `SORA_TOOLPACK_ALLOW_TMP`, and all other `SORA_TOOLPACK_*` knobs | Core tool pack | on, process cwd |
 | `SORA_TELEGRAM_*` | Telegram channel | token required; deny-all allow list |
 | `SORA_TELEGRAM_DOWNLOAD_FILES`, `SORA_TELEGRAM_MAX_ATTACHMENT_BYTES` | Telegram attachments | on, 20 MB |
@@ -1978,7 +1978,7 @@ SoraAgent/
     ├── judge.py                # optional calibrated trajectory judge
     ├── clock.py                # per-turn CURRENT TIME injection
     ├── calendar.py             # SQLite calendar + calendar tools
-    ├── state.py                # session state document: store, monitor, protocol
+    ├── state.py                # conversation state document: store, monitor, protocol
     ├── state_provider.py       # StatefulProvider adapter
     ├── state_machine.py        # PO exception-handling state machine
     ├── identity.py             # USER.md/SOUL.md storage, validation, memory firewall

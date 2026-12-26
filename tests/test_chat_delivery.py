@@ -10,6 +10,7 @@ from sora_agent.channels.base import BaseChannel
 from sora_agent.channels.bus import MessageBus
 from sora_agent.channels.chat import ChatHandler
 from sora_agent.channels.manager import ChannelManager
+from sora_agent.channels.sessions import UNIFIED_SESSION_KEY
 from sora_agent.channels.types import InboundMessage, OutboundMessage
 from sora_agent.providers import ModelTurn, ToolCall
 from sora_agent.runner import Runner, RunSpec
@@ -274,7 +275,7 @@ def test_manager_sends_typing_until_the_turn_completes():
         return channel
 
     channel = asyncio.run(scenario())
-    assert all(item.session_key == "fake:42" for item in channel.typing)
+    assert all(item.session_key == UNIFIED_SESSION_KEY for item in channel.typing)
     assert channel.sent[-1].content == "answer"
 
 

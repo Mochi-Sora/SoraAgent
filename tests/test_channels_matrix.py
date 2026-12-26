@@ -15,6 +15,7 @@ from sora_agent.channels.matrix.transport import (
     MatrixError,
     UrllibMatrixTransport,
 )
+from sora_agent.channels.sessions import UNIFIED_SESSION_KEY
 from sora_agent.channels.types import InboundMessage, OutboundMessage
 
 
@@ -103,7 +104,7 @@ def test_parse_event_maps_text_and_threads():
     direct = parse_event(_event(), "!room:example", "@bot:example")
     assert direct is not None
     assert direct.content == "hello"
-    assert direct.session_key == "matrix:!room:example"
+    assert direct.session_key == UNIFIED_SESSION_KEY
 
     threaded = parse_event(
         _event(**{"m.relates_to": {"rel_type": "m.thread", "event_id": "$root"}}),
@@ -111,7 +112,7 @@ def test_parse_event_maps_text_and_threads():
         "@bot:example",
     )
     assert threaded is not None
-    assert threaded.session_key == "matrix:!room:example:$root"
+    assert threaded.session_key == UNIFIED_SESSION_KEY
     assert threaded.metadata["thread_root"] == "$root"
 
 

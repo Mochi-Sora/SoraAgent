@@ -15,6 +15,7 @@ from sora_agent.channels.approval import ApprovalBroker
 from sora_agent.channels.bus import MessageBus
 from sora_agent.channels.chat import ChatHandler
 from sora_agent.channels.manager import ChannelManager
+from sora_agent.channels.sessions import UNIFIED_SESSION_KEY
 from sora_agent.channels.telegram.config import TelegramConfig, split_ids
 from sora_agent.channels.telegram.runtime import (
     TelegramChannel,
@@ -154,13 +155,12 @@ def test_parse_update_maps_a_text_message():
     assert parsed.chat_id == "42"
     assert parsed.content == "hi"
     assert parsed.metadata["message_id"] == 101
-    assert parsed.session_key is None
 
 
 def test_parse_update_scopes_topics_to_their_thread():
     parsed = parse_update(_update("hi", message_thread_id=9))
     assert parsed is not None
-    assert parsed.session_key == "telegram:42:9"
+    assert parsed.metadata["message_thread_id"] == 9
 
 
 def test_parse_update_uses_the_largest_photo():
@@ -249,7 +249,7 @@ def test_channel_publishes_allowed_updates():
     message, transport = asyncio.run(scenario())
     assert message.channel == "telegram"
     assert message.content == "hi"
-    assert message.session_key == "telegram:42"
+    assert message.session_key == UNIFIED_SESSION_KEY
     assert transport.offsets[0] == 0
 
 
@@ -787,7 +787,6 @@ def test_parse_update_maps_an_approval_callback():
     assert parsed.metadata["approval_id"] == "abc"
     assert parsed.callback_query_id == "cq1"
     assert parsed.callback_message_id == "10"
-    assert parsed.session_key is None
 
 
 def test_parse_update_ignores_unknown_callback_data():

@@ -230,6 +230,4 @@ def test_status_without_a_run():
             return ModelTurn(text="hi")
 
     handler = ChatHandler(PlainProvider(), max_steps=1)
-    assert handler.handle_command(_inbound("/status")) == (
-        "No run in this session yet."
-    )
+    assert handler.handle_command(_inbound("/status")) == "No run yet."

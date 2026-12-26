@@ -12,6 +12,7 @@ from sora_agent.channels.bus import MessageBus
 from sora_agent.channels.feishu.config import FeishuConfig, from_settings
 from sora_agent.channels.feishu.runtime import FeishuChannel, parse_event
 from sora_agent.channels.feishu.transport import FeishuError, UrllibFeishuTransport
+from sora_agent.channels.sessions import UNIFIED_SESSION_KEY
 from sora_agent.channels.types import InboundMessage, OutboundMessage
 
 
@@ -115,7 +116,7 @@ def test_parse_event_maps_text_and_strips_mentions():
     message = parse_event(_payload())
     assert message is not None
     assert message.content == "hello"
-    assert message.session_key == "feishu:oc_1"
+    assert message.session_key == UNIFIED_SESSION_KEY
     assert message.metadata["message_id"] == "om_1"
 
 

@@ -30,7 +30,6 @@ class ParsedUpdate:
     media: list[str] = field(default_factory=list)
     attachments: list[Attachment] = field(default_factory=list)
     metadata: dict[str, Any] = field(default_factory=dict)
-    session_key: str | None = None
     callback_query_id: str | None = None
     callback_message_id: str | None = None
 
@@ -165,7 +164,6 @@ class TelegramChannel(BaseChannel):
             media=parsed.media,
             attachments=attachments,
             metadata=parsed.metadata,
-            session_key=parsed.session_key,
         )
         if accepted:
             self.log.debug("queued telegram message from %s", parsed.sender_id)
@@ -281,10 +279,8 @@ def parse_update(update: dict[str, Any]) -> ParsedUpdate | None:
         "chat_type": chat.get("type"),
     }
     thread_id = message.get("message_thread_id")
-    session_key = None
     if thread_id is not None:
         metadata["message_thread_id"] = thread_id
-        session_key = f"telegram:{chat_id}:{thread_id}"
     return ParsedUpdate(
         sender_id=sender_id,
         chat_id=chat_id,
@@ -292,7 +288,6 @@ def parse_update(update: dict[str, Any]) -> ParsedUpdate | None:
         media=media,
         attachments=attachments,
         metadata=metadata,
-        session_key=session_key,
     )
 
 
@@ -328,16 +323,13 @@ def _parse_callback(
         "chat_type": chat.get("type"),
     }
     thread_id = message.get("message_thread_id")
-    session_key = None
     if thread_id is not None:
         metadata["message_thread_id"] = thread_id
-        session_key = f"telegram:{chat_id}:{thread_id}"
     return ParsedUpdate(
         sender_id=sender_id,
         chat_id=chat_id,
         content=decision,
         metadata=metadata,
-        session_key=session_key,
         callback_query_id=query_id or None,
         callback_message_id=None if message_id is None else str(message_id),
     )

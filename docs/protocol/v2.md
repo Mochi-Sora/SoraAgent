@@ -2,8 +2,8 @@
 
 | Field | Value |
 |---|---|
-| Status | 2.0.0 — Published 2026-12-10 |
-| Version | 2.0.0 |
+| Status | 2.1.0 — Published 2026-12-26 |
+| Version | 2.1.0 |
 | Owner | SoraAgent |
 | Canonical location | This document (`sora_agent/docs/protocol/v2.md`) |
 | Supersedes | SoraDesk ⇄ SoraAgent bridge protocol v1 (frozen) |
@@ -13,6 +13,13 @@
 > v2 only. SoraAvatar uses the `events.subscribe` surface. Items marked **Open
 > item** are non-normative details (mostly payload schemas) that may evolve
 > additively without a major version change.
+>
+> **2.1.0 (SoraAgent 0.5.6):** SoraAgent now has one unified conversation; the
+> wire `session_id` is the constant `main`. `chat.history` was added, `chat.send`
+> ignores client-supplied `session_id`, the `sessions` namespace is deprecated
+> (bridges keep `sessions.list`/`sessions.history` shims for older clients and no
+> longer emit `sessions.updated`), and `sessions:read` is accepted as a legacy
+> alias for `chat:read`. The frame version remains `2`.
 
 ---
 
@@ -96,7 +103,7 @@ standard library. WebSocket support is an optional extra.
 ### 5.1 Request
 
 ```json
-{"v": 2, "id": "r-1", "type": "chat.send", "params": {"session_id": null, "text": "Hello"}}
+{"v": 2, "id": "r-1", "type": "chat.send", "params": {"text": "Hello"}}
 ```
 
 - `id`: string or integer, unique per connection for the request lifetime.
@@ -106,7 +113,7 @@ standard library. WebSocket support is an optional extra.
 ### 5.2 Response
 
 ```json
-{"v": 2, "id": "r-1", "ok": true, "result": {"session_id": "s-1", "turn_id": "t-1"}}
+{"v": 2, "id": "r-1", "ok": true, "result": {"session_id": "main", "turn_id": "t-1"}}
 ```
 
 ```json
@@ -119,7 +126,7 @@ standard library. WebSocket support is an optional extra.
 ### 5.3 Event
 
 ```json
-{"v": 2, "type": "chat.delta", "event": {"session_id": "s-1", "turn_id": "t-1", "seq": 7, "text": "Hel"}, "seq": 7}
+{"v": 2, "type": "chat.delta", "event": {"session_id": "main", "turn_id": "t-1", "seq": 7, "text": "Hel"}, "seq": 7}
 ```
 
 - Events have no `id`.
@@ -174,12 +181,12 @@ Result:
   "id": "h-1",
   "ok": true,
   "result": {
-    "server": {"name": "SoraAgent", "version": "0.5.5", "adapter": "sora-desktop", "adapter_version": "0.3.1"},
+    "server": {"name": "SoraAgent", "version": "0.5.6", "adapter": "sora-desktop", "adapter_version": "0.3.2"},
     "protocol": 2,
-    "namespaces": ["core", "chat", "sessions", "memory", "calendar", "media", "specialists", "events"],
-    "capabilities": ["chat.streaming", "specialists", "core.update"],
+    "namespaces": ["core", "chat", "memory", "calendar", "media", "specialists", "events"],
+    "capabilities": ["chat.streaming", "chat.history", "specialists", "core.update"],
     "limits": {"max_frame_bytes": 1048576, "max_upload_bytes": 26214400, "max_inflight": 8},
-    "auth": {"paired": true, "scopes": ["chat", "sessions:read", "memory:read"], "expires_at": 1796274001000},
+    "auth": {"paired": true, "scopes": ["chat", "chat:read", "memory:read"], "expires_at": 1796274001000},
     "resume": {"supported": true, "replay_window": 256}
   }
 }
@@ -212,7 +219,7 @@ rotation and refresh remain open.
 ### 6.4 Active
 
 - Only negotiated namespaces and scopes may be used.
-- One active turn per session.
+- One active turn per conversation (`session_id`).
 - `max_inflight` bounds concurrent requests.
 
 ### 6.5 Closing
@@ -241,8 +248,8 @@ adapters.
 | Namespace | Status | Purpose |
 |---|---|---|
 | `core` | Stable | Handshake, auth, ping, cancel, resume, updates |
-| `chat` | Stable | Turns, streaming, approvals, tools |
-| `sessions` | Stable | Session listing and history |
+| `chat` | Stable | Turns, streaming, history, approvals, tools |
+| `sessions` | Deprecated (2.1.0) | Legacy listing/history shims; no multi-session semantics |
 | `memory` | Stable | Memory diagnostics and search |
 | `calendar` | Stable | Read-only calendar |
 | `media` | Stable | Uploads and fetches |
@@ -292,7 +299,8 @@ implemented in the v2 core.
 
 | Method / event | Kind | Status | Notes |
 |---|---|---|---|
-| `chat.send` | request | Stable | `session_id`, `text`, `attachments?` |
+| `chat.send` | request | Stable | `text`, `attachments?`; client `session_id` is deprecated and ignored |
+| `chat.history` | request | Stable | `limit?`, `before?`; returns the unified conversation history; scope `chat:read` |
 | `chat.inject` | request | Experimental | Mid-turn steering; capability-gated |
 | `chat.interrupt` | request | Stable | `session_id`, `turn_id` |
 | `chat.approve` | request | Stable | `approval_id` |
@@ -313,19 +321,58 @@ Streaming rules:
 2. Deltas are optional; a final `chat.message` is mandatory.
 3. Clients replace accumulated text on the final message.
 4. `chat.turn.end` is sent exactly once per turn.
-5. Ordering is guaranteed within a session, not between sessions.
+5. Ordering is guaranteed within a conversation, not between sessions.
+
+SoraAgent has one unified conversation. Chat results and events carry the
+constant `session_id: "main"`; clients do not select or create conversations.
+`chat.history` returns the conversation transcript:
+
+```json
+{"v": 2, "id": "h-1", "type": "chat.history", "params": {"limit": 100, "before": null}}
+```
+
+```json
+{
+  "v": 2,
+  "id": "h-1",
+  "ok": true,
+  "result": {
+    "session_id": "main",
+    "messages": [
+      {"message_id": "h-1a2b", "role": "user", "text": "Hello", "ts": 1796274001000},
+      {"message_id": "h-3c4d", "role": "assistant", "text": "Hi", "ts": 1796274002000}
+    ],
+    "next_cursor": null
+  }
+}
+```
+
+- `limit` is clamped to 1–500 (default 100). `before` is an opaque cursor from a
+  previous `next_cursor`; omit or pass `null` for the latest window.
+- `messages` uses the same `HistoryMessage` shape as the legacy
+  `sessions.history`: `message_id`, `role`, `text`, `ts`, optional `reasoning`,
+  `tools`, `file_edits`, `continued`, and `attachments`.
+- Invalid `limit`/`before` types return `chat.bad_request`. An empty
+  conversation returns an empty `messages` list and `next_cursor: null`.
 
 **Open item:** payload schemas, replacement semantics, and approval deadlines.
 
 ---
 
-## 11. `sessions` namespace
+## 11. `sessions` namespace (deprecated in 2.1.0)
+
+SoraAgent no longer creates or lists multiple conversations. Bridges keep these
+requests as deprecated compatibility shims for older clients; they always
+address the unified conversation (`session_id: "main"`) and require
+`chat:read` (legacy `sessions:read` tokens are normalized to `chat:read`).
 
 | Method / event | Kind | Status | Notes |
 |---|---|---|---|
-| `sessions.list` | request | Stable | Paged |
-| `sessions.history` | request | Stable | Paged |
-| `sessions.updated` | event | Stable | Live session list updates |
+| `sessions.list` | request | Deprecated | Returns one entry for the unified conversation (`id: "main"`) |
+| `sessions.history` | request | Deprecated | Same result as `chat.history`; accepts and ignores `session_id` |
+| `sessions.updated` | event | Removed | Not emitted; bridges publish `chat` topics only |
+
+The namespace is scheduled for removal in the next major protocol revision.
 
 **Open item:** `SessionMeta` and `HistoryMessage` schemas.
 
@@ -357,7 +404,7 @@ Streaming rules:
 | Method / event | Kind | Status | Notes |
 |---|---|---|---|
 | `media.upload` | request | Stable | Base64 payload, idempotency key optional |
-| `media.fetch` | request | Stable | Whole file in one frame |
+| `media.fetch` | request | Stable | Whole file in one frame; `attachment_id` (optional `session_id` ignored) |
 
 **Open item:** size limits, TTL, ownership, and `details.limit_bytes`.
 
@@ -389,7 +436,7 @@ Rules:
 
 - Subscriptions are read-only and require the `observe` scope.
 - Topics are dotted lowercase labels declared by the adapter. The SoraDesk
-  bridge declares `chat` and `sessions`.
+  bridge declares `chat` (older bridges also declared `sessions`).
 - Subscribing to `chat` receives `chat` and every `chat.*` topic. Filters are
   top-level equality matches on the event payload.
 - Unknown or undeclared topics are rejected with `core.bad_request`.
@@ -489,7 +536,7 @@ added by adapters.
 | Scope | Grants |
 |---|---|
 | `chat` | Send turns, approvals, interrupts |
-| `sessions:read` | List sessions and read history |
+| `chat:read` | Read conversation history (`chat.history`, deprecated `sessions.history`); `sessions:read` is a deprecated alias |
 | `memory:read` | Memory statistics and search |
 | `observe` | Subscribe to events |
 | `office` | Office namespaces |
@@ -571,6 +618,10 @@ Rules:
 | ≤ 0.4.2 | Supported | Core available |
 | 0.4.3 | Deprecated | Default |
 | 0.4.4+ | Removed | Only supported protocol |
+
+Spec revisions: 2.0.0 published 2026-12-10 with SoraAgent 0.4.3; 2.1.0 published
+2026-12-26 with SoraAgent 0.5.6 (unified conversation, `chat.history`,
+`sessions` namespace deprecated).
 
 ---
 

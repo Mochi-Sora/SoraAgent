@@ -223,11 +223,6 @@ def parse_event(payload: Any) -> InboundMessage | None:
     }
     metadata = {key: value for key, value in metadata.items() if value is not None}
     chat_id = str(space_name or "googlechat")
-    session_key = (
-        f"googlechat:{chat_id}:{thread_name}"
-        if thread_name
-        else f"googlechat:{chat_id}"
-    )
     return InboundMessage(
         channel="googlechat",
         sender_id=str(sender_id),
@@ -236,7 +231,6 @@ def parse_event(payload: Any) -> InboundMessage | None:
         media=[item.filename for item in attachments],
         attachments=attachments,
         metadata=metadata,
-        session_key_override=session_key,
     )
 
 

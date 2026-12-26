@@ -14,6 +14,7 @@ from sora_agent.channels.discord.transport import (
     DiscordError,
     UrllibDiscordTransport,
 )
+from sora_agent.channels.sessions import UNIFIED_SESSION_KEY
 from sora_agent.channels.types import InboundMessage, OutboundMessage
 
 
@@ -126,7 +127,7 @@ def test_parse_message_strips_the_bot_mention():
     message = parse_message(_message(content="<@bot> hello"), "bot")
     assert message is not None
     assert message.content == "hello"
-    assert message.session_key == "discord:c1"
+    assert message.session_key == UNIFIED_SESSION_KEY
     assert message.metadata["message_id"] == "m1"
 
 

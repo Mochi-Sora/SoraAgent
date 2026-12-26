@@ -214,7 +214,7 @@ def _advanced_start(existing: Settings | None) -> Settings:
 
 
 # The bridge released alongside this agent. Keep this in step with SoraDesk.
-SORADESK_BRIDGE_VERSION = "0.3.1"
+SORADESK_BRIDGE_VERSION = "0.3.2"
 _SORADESK_GIT = (
     "git+https://github.com/Mochi-Sora/SoraDesk@v{version}#subdirectory=bridge"
 )
@@ -331,7 +331,7 @@ def _show_recommended_settings(
             ("Identity", "On"),
             ("Clock", "On"),
             ("Calendar", "On"),
-            ("Sessions", "On"),
+            ("Conversation history", "On"),
             ("Streaming", "On"),
             ("Approvals", "Ask before consequential tools"),
             ("Quality gate", "On"),
@@ -384,7 +384,7 @@ def _advanced_warning() -> None:
             "This path turns off every optional subsystem by default:",
             "  • memory (including the CortexDB sidecar)",
             "  • identity (USER.md / SOUL.md)",
-            "  • file understanding, clock, calendar, and session persistence",
+            "  • file understanding, clock, calendar, and conversation history",
             "  • streaming, approval prompts, and quality evaluation",
             "",
             "Consequential tools can execute without confirmation.",
@@ -443,7 +443,7 @@ def _advanced_review(settings: Settings, secrets: dict[str, str]) -> None:
                 ("Optional Python packages", "code_packages"),
                 ("Identity", "identity"),
                 ("Clock and calendar", "clock"),
-                ("Sessions", "sessions"),
+                ("Conversation history", "sessions"),
                 ("Limits", "limits"),
                 ("Streaming", "streaming"),
                 ("Approval", "approval"),
@@ -1619,18 +1619,18 @@ def _configure_clock_calendar(settings: Settings) -> None:
 
 def _configure_sessions(settings: Settings) -> None:
     ui.section(
-        "Sessions",
-        "Sessions save the exact conversation to disk. With sessions off, "
-        "history stays in memory only for the current process; it does not "
+        "Conversation history",
+        "Conversation history saves the unified conversation to disk. With it "
+        "off, history stays in memory only for the current process; it does not "
         "remove context from the current conversation.",
     )
     enabled = prompts.confirm(
-        "Persist sessions across restarts?", default=settings.features.sessions
+        "Persist the conversation across restarts?", default=settings.features.sessions
     )
     settings.features.sessions = enabled
     if enabled:
         root = prompts.text(
-            "Sessions directory (blank = ~/.sora_agent/sessions)",
+            "Conversation directory (blank = ~/.sora_agent/sessions)",
             settings.paths.sessions_root or "",
         )
         settings.paths.sessions_root = root.strip() or None
@@ -1645,7 +1645,7 @@ def _configure_limits(settings: Settings) -> None:
         "Maximum tool steps per turn", settings.limits.max_steps, 1
     )
     settings.limits.max_turns = _ask_int(
-        "Conversation turns kept per session", settings.limits.max_turns, 0
+        "Conversation turns kept", settings.limits.max_turns, 0
     )
     settings.limits.tool_timeout = _ask_float(
         "Tool timeout (seconds)", settings.limits.tool_timeout, 0.1
@@ -1806,7 +1806,7 @@ def _show_advanced_settings(
             ("Identity", "On" if settings.features.identity else "Off"),
             ("Clock", "On" if settings.features.clock else "Off"),
             ("Calendar", "On" if settings.features.calendar else "Off"),
-            ("Sessions", "On" if settings.features.sessions else "In-memory only"),
+            ("Conversation history", "On" if settings.features.sessions else "In-memory only"),
             ("Streaming", "On" if settings.features.streaming else "Off"),
             (
                 "Approval",

@@ -184,8 +184,8 @@ def run_doctor(settings: Settings | None, secrets: dict[str, str]) -> int:
             ("Clock", "On" if settings.features.clock else "Off"),
             ("Calendar", "On" if settings.features.calendar else "Off"),
             (
-                "Sessions",
-                "On" if settings.features.sessions else "In-memory only",
+                "Conversation history",
+                "On (unified)" if settings.features.sessions else "In-memory only",
             ),
             ("Streaming", "On" if streaming_enabled(settings) else "Off"),
             ("Approval", approval_mode(settings)),

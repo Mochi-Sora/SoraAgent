@@ -12,6 +12,7 @@ from datetime import datetime
 from typing import Any
 
 from ..files import Attachment
+from .sessions import UNIFIED_SESSION_KEY
 
 STREAM_DELTA_KIND = "stream_delta"
 STREAM_END_KIND = "stream_end"
@@ -33,8 +34,8 @@ class InboundMessage:
 
     @property
     def session_key(self) -> str:
-        """The conversation this message belongs to."""
-        return self.session_key_override or f"{self.channel}:{self.chat_id}"
+        """The unified conversation every message belongs to."""
+        return UNIFIED_SESSION_KEY
 
 
 @dataclass

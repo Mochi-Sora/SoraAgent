@@ -239,11 +239,6 @@ def parse_event(
         "sender": str(sender),
     }
     metadata = {key: value for key, value in metadata.items() if value is not None}
-    session_key = (
-        f"matrix:{room_id}:{thread_root}"
-        if thread_root
-        else f"matrix:{room_id}"
-    )
     return InboundMessage(
         channel="matrix",
         sender_id=str(sender),
@@ -252,7 +247,6 @@ def parse_event(
         media=[item.file_id for item in attachments],
         attachments=attachments,
         metadata=metadata,
-        session_key_override=session_key,
     )
 
 

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from sora_agent.channels.bus import MessageBus
+from sora_agent.channels.sessions import UNIFIED_SESSION_KEY
 from sora_agent.channels.slack.config import SlackConfig, from_settings
 from sora_agent.channels.slack.runtime import SlackChannel, parse_event
 from sora_agent.channels.slack.transport import SlackError, UrllibSlackTransport
@@ -127,7 +128,7 @@ def test_parse_event_strips_mentions_and_scopes_threads():
     )
     assert message is not None
     assert message.content == "hello"
-    assert message.session_key == "slack:C1:1.0"
+    assert message.session_key == UNIFIED_SESSION_KEY
     assert message.metadata["message_id"] == "1.1"
 
 

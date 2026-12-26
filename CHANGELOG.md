@@ -6,6 +6,33 @@ Versions before 0.2.0 were development builds: they were not tagged or published
 as GitHub releases, so the 0.1.x entries below are history rather than
 installable tags.
 
+## [0.5.6] - 2026-12-26
+
+### Changed
+
+- **Unified conversation:** SoraAgent now keeps one persistent conversation
+  shared by `sora chat`, the gateway channels, and the SoraDesk bridge. The
+  session key is the constant `desktop:main`; `sora run` stays stateless.
+  Channel auth (`allow_from`), reply routing, and sender principals are
+  unchanged.
+- **Migration:** on first start with persistence enabled, the newest legacy
+  session (preferring the newest `desktop:` session) is promoted to the unified
+  conversation; other legacy session files are moved to `sessions/archive/`
+  (never deleted). Daily memory rows are rewritten to the unified session and
+  the migrated state document is seeded when present.
+- **Conversation history and state:** `/reset` clears the unified conversation;
+  one state document, one todo list, and one turn lock are shared across all
+  surfaces. The conversation rate limit is global (20 turns/minute).
+- **Sora Protocol v2 spec 2.1.0:** adds `chat.history` (scope `chat:read`),
+  makes `chat.send` ignore client-supplied `session_id`, deprecates the
+  `sessions` namespace (`sessions.list`/`sessions.history` shims remain in the
+  SoraDesk bridge; `sessions.updated` is no longer emitted), and normalizes the
+  legacy `sessions:read` scope to `chat:read`. Protocol frame version stays 2.
+- **Setup and doctor:** wording now describes conversation history; setup pins
+  the SoraDesk bridge at 0.3.2.
+- `features.sessions`, `paths.sessions_root`, `SORA_SESSIONS`, and
+  `SORA_SESSIONS_ROOT` keep their names for compatibility.
+
 ## [0.5.5] - 2026-12-23
 
 ### Fixed
