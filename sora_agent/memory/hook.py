@@ -68,6 +68,7 @@ class MemoryHook:
         self._client = client
         self._backend_lock = threading.Lock()
         self._failure_until = 0.0
+        self._backend_error = ""
         self._health_checked_at = 0.0
         self._specialists_cache: list[Any] | None = None
         self._specialists_cache_at = 0.0
@@ -228,6 +229,13 @@ class MemoryHook:
             )
             report["mode"] = "daily_only_fallback"
             report["longterm_unavailable"] = True
+            reason = self._backend_error or "CortexDB unavailable"
+            report["errors"].append(
+                "long-term backend unavailable: " + reason
+            )
+            self.log.warning(
+                "dream fell back to daily-only consolidation: %s", reason
+            )
             return report
         runner = DreamRunner(
             self.config,
@@ -331,6 +339,7 @@ class MemoryHook:
             # immediate restart instead of serving a dead client forever.
             self._client = None
             self._failure_until = 0.0
+            self._backend_error = "CortexDB sidecar health check failed"
         if now < self._failure_until:
             return None
         with self._backend_lock:
@@ -341,15 +350,18 @@ class MemoryHook:
                     return self._client
                 self._client = None
                 self._failure_until = 0.0
+                self._backend_error = "CortexDB sidecar health check failed"
             if now < self._failure_until:
                 return None
             try:
                 client = self.sidecar.ensure_running()
                 self._client = client
                 self._health_checked_at = time.monotonic()
+                self._backend_error = ""
                 return client
             except Exception as exc:  # noqa: BLE001
                 self._failure_until = time.monotonic() + 30.0
+                self._backend_error = str(exc)
                 self.log.warning("CortexDB unavailable: %s", exc)
                 return None
 

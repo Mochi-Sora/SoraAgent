@@ -1,4 +1,9 @@
-"""Compressed, verifiable snapshots of the active and daily databases."""
+"""Verifiable snapshots of the active and daily databases.
+
+Snapshots are zstd-compressed when support is available (Python 3.14+ or the
+optional ``zstandard`` package) and stored as plain ``.db`` files otherwise, so
+dreaming never fails because an optional compression package is missing.
+"""
 
 from __future__ import annotations
 
@@ -6,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import sqlite3
 import tempfile
 from collections.abc import Callable
@@ -85,21 +91,21 @@ class BackupManager:
         *,
         directory: Path | None = None,
     ) -> dict[str, Any]:
-        if not zstd_available():
-            raise BackupError(
-                "memory snapshots require zstd support: install the optional "
-                "'zstandard' package (or use Python 3.14+)"
-            )
         source = Path(source)
         if not source.exists():
             raise BackupError("database does not exist: " + str(source))
+        compressed = zstd_available()
         stamp = self.now().strftime("%Y-%m-%dT%H%M%S%fZ")
         directory = Path(directory) if directory is not None else self.config.backup_dir
         directory.mkdir(parents=True, exist_ok=True)
-        filename = f"{stamp}-{_safe_label(kind)}-{_safe_label(label)}.db.zst"
+        suffix = ".db.zst" if compressed else ".db"
+        filename = f"{stamp}-{_safe_label(kind)}-{_safe_label(label)}{suffix}"
         target = directory / filename
         if target.exists():
-            filename = f"{stamp}-{_safe_label(kind)}-{_safe_label(label)}-{os.getpid()}.db.zst"
+            filename = (
+                f"{stamp}-{_safe_label(kind)}-{_safe_label(label)}-"
+                f"{os.getpid()}{suffix}"
+            )
             target = directory / filename
         with tempfile.TemporaryDirectory(
             prefix=".snapshot-", dir=str(directory)
@@ -108,7 +114,10 @@ class BackupManager:
             self._vacuum_into(source, raw)
             self._integrity_check(raw)
             uncompressed_hash = _sha256(raw)
-            compress_file(raw, target)
+            if compressed:
+                compress_file(raw, target)
+            else:
+                shutil.copyfile(raw, target)
         try:
             target.chmod(0o600)
         except OSError:
@@ -123,6 +132,7 @@ class BackupManager:
             "source": str(source),
             "sha256": compressed_hash,
             "uncompressed_sha256": uncompressed_hash,
+            "compression": "zstd" if compressed else "none",
             "bytes": target.stat().st_size,
         }
         self._write_json(Path(str(target) + ".json"), manifest)
@@ -137,11 +147,6 @@ class BackupManager:
         target: Path | None = None,
         stop: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
-        if not zstd_available():
-            raise BackupError(
-                "restoring a memory snapshot requires zstd support: install "
-                "the optional 'zstandard' package (or use Python 3.14+)"
-            )
         snapshot = Path(snapshot)
         if not snapshot.exists():
             raise BackupError("snapshot does not exist: " + str(snapshot))
@@ -150,13 +155,22 @@ class BackupManager:
         actual = _sha256(snapshot)
         if not expected or actual != expected:
             raise BackupError("snapshot checksum mismatch")
+        compressed = snapshot.name.endswith(".zst")
+        if compressed and not zstd_available():
+            raise BackupError(
+                "restoring a .zst snapshot requires zstd support: install "
+                "the optional 'zstandard' package (or use Python 3.14+)"
+            )
         target = Path(target or self.config.db_path)
         target.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(
             prefix=".restore-", dir=str(target.parent)
         ) as tmp:
             restored = Path(tmp) / "restored.db"
-            decompress_file(snapshot, restored)
+            if compressed:
+                decompress_file(snapshot, restored)
+            else:
+                shutil.copyfile(snapshot, restored)
             self._integrity_check(restored)
             if stop is not None:
                 stop()
@@ -254,7 +268,11 @@ class BackupManager:
 
     def list_snapshots(self) -> list[dict[str, Any]]:
         manifests: list[dict[str, Any]] = []
-        for path in sorted(self.config.backup_dir.glob("*.db.zst.json")):
+        paths = sorted(
+            set(self.config.backup_dir.glob("*.db.zst.json"))
+            | set(self.config.backup_dir.glob("*.db.json"))
+        )
+        for path in paths:
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
@@ -341,7 +359,11 @@ class BackupManager:
 
     def _prune_specialist(self, directory: Path) -> list[Path]:
         manifests: list[dict[str, Any]] = []
-        for path in sorted(directory.glob("*.db.zst.json")):
+        paths = sorted(
+            set(directory.glob("*.db.zst.json"))
+            | set(directory.glob("*.db.json"))
+        )
+        for path in paths:
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):

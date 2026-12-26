@@ -10,7 +10,7 @@ import threading
 from datetime import UTC, date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 
 import pytest  # pyright: ignore[reportMissingImports]
 
@@ -265,18 +265,58 @@ def test_backup_prune_skips_symlinks_that_escape(tmp_path: Path) -> None:
     assert link.is_symlink()
 
 
-def test_backup_reports_missing_zstd_support(tmp_path: Path, monkeypatch) -> None:
+def test_backup_falls_back_to_plain_snapshots_without_zstd(
+    tmp_path: Path, monkeypatch
+) -> None:
     from sora_agent.memory import backup as backup_module
 
     config = config_for(tmp_path)
     config.ensure_directories()
-    manager = BackupManager(config)
+    conn = sqlite3.connect(str(config.db_path))
+    conn.execute("CREATE TABLE notes(value TEXT)")
+    conn.execute("INSERT INTO notes VALUES ('hello')")
+    conn.commit()
+    conn.close()
     monkeypatch.setattr(backup_module, "zstd_available", lambda: False)
+    manager = BackupManager(config)
 
+    manifest = manager.snapshot_active()
+
+    assert manifest["file"].endswith(".db")
+    assert manifest["compression"] == "none"
+    snapshot = config.backup_dir / manifest["file"]
+    assert snapshot.exists()
+    assert any(
+        item["file"] == manifest["file"]
+        for item in manager.list_snapshots()
+    )
+    target = tmp_path / "restored-plain.db"
+    result = manager.restore(snapshot, target=target)
+    assert result["integrity"] == "ok"
+    restored = sqlite3.connect(str(target))
+    assert restored.execute("SELECT value FROM notes").fetchone()[0] == "hello"
+    restored.close()
+
+    # A compressed snapshot still needs zstd to unpack.
+    fake = config.backup_dir / "foreign.db.zst"
+    fake.write_bytes(b"compressed-bytes")
+    (config.backup_dir / "foreign.db.zst.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "file": fake.name,
+                "kind": "active",
+                "label": "active",
+                "created_at": "2026-10-27T00:00:00+00:00",
+                "sha256": hashlib.sha256(b"compressed-bytes").hexdigest(),
+            }
+        ),
+        encoding="utf-8",
+    )
     with pytest.raises(BackupError, match="zstandard"):
-        manager.snapshot_active()
-    with pytest.raises(BackupError, match="zstandard"):
-        manager.restore(config.backup_dir / "missing.db.zst")
+        manager.restore(fake, target=tmp_path / "never.db")
+    with pytest.raises(BackupError, match="does not exist"):
+        manager.restore(config.backup_dir / "missing.db")
 
 
 class _ClientServer(ThreadingHTTPServer):
@@ -1089,6 +1129,42 @@ def test_sidecar_download_verifies_checksum(tmp_path: Path) -> None:
         thread.join(timeout=2)
 
 
+def test_stale_sidecar_binary_is_redownloaded_when_auto_download_is_on(
+    tmp_path: Path,
+) -> None:
+    payload = io.BytesIO()
+    with tarfile.open(fileobj=payload, mode="w:gz") as archive:
+        binary = b"fresh binary"
+        info = tarfile.TarInfo("cortexdb-grpc")
+        info.size = len(binary)
+        archive.addfile(info, io.BytesIO(binary))
+    data = payload.getvalue()
+    _DownloadHandler.payload = data
+    _DownloadHandler.checksum = hashlib.sha256(data).hexdigest()
+    server, thread = _serve(_DownloadHandler)
+    try:
+        config = config_for(
+            tmp_path,
+            auto_download=True,
+            sidecar_version="9.9.9",
+            download_base_url="http://127.0.0.1:" + str(server.server_address[1]),
+        )
+        binary_path = config.sidecar_path
+        binary_path.parent.mkdir(parents=True, exist_ok=True)
+        binary_path.write_bytes(b"stale binary")
+        binary_path.chmod(0o755)
+        manager = SidecarManager(config)
+
+        path = manager._ensure_binary()
+
+        assert path.read_bytes() == b"fresh binary"
+        assert manager._binary_verified(path) is True
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_sidecar_explicit_checksum_pins_the_download(tmp_path: Path) -> None:
     payload = io.BytesIO()
     with tarfile.open(fileobj=payload, mode="w:gz") as archive:
@@ -1305,6 +1381,90 @@ def test_daily_search_ignores_stopwords_and_returns_no_answer(tmp_path: Path) ->
     assert hits and "BADGE-7781" in hits[0].content
 
 
+class _StrictCortexBackend(FakeBackend):
+    """Reject payload fields CortexDB's memory_save decoder does not know."""
+
+    _ALLOWED: ClassVar[set[str]] = {
+        "memory_id",
+        "user_id",
+        "session_id",
+        "scope",
+        "role",
+        "content",
+        "importance",
+        "metadata",
+        "entities",
+        "relations",
+        "supersedes",
+        "ttl_seconds",
+    }
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.saved: list[dict[str, Any]] = []
+
+    def save_memory(self, payload: dict[str, Any]) -> dict[str, Any]:
+        unknown = sorted(set(payload) - self._ALLOWED)
+        if unknown:
+            raise CortexDBError(400, 'json: unknown field "' + unknown[0] + '"')
+        self.saved.append(dict(payload))
+        return super().save_memory(payload)
+
+
+def test_dream_uses_cortexdb_ttl_seconds_and_never_sends_expires_at(
+    tmp_path: Path,
+) -> None:
+    now = datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC)
+    config, daily, _ = _dream_setup(tmp_path, now)
+    backend = _StrictCortexBackend()
+    for memory_id, content in (
+        ("a", "The release date is 2026-11-01 and the owner is Alice."),
+        ("b", "The release date is 2026-11-01 and the owner is Alice."),
+        ("c", "The release date is 2026-12-01 and the owner is Alice."),
+    ):
+        backend.save_memory(
+            {
+                "memory_id": memory_id,
+                "content": content,
+                "importance": 0.5,
+                "metadata": {"sora_kind": "verbatim", "dream_round": 0},
+            }
+        )
+    daily.append(
+        "user",
+        "Remember the ORCHID launch on 2026-12-03.",
+        ts=datetime(2026, 10, 26, 23, tzinfo=UTC),
+    )
+    report = DreamRunner(
+        config, daily, backend, clock=lambda: now
+    ).run()
+
+    assert report["errors"] == []
+    assert report["transferred_days"][0]["messages"] == 1
+    transferred = next(
+        payload
+        for payload in backend.saved
+        if str(payload["memory_id"]).startswith("daily:")
+    )
+    assert "expires_at" not in transferred
+    assert transferred["ttl_seconds"] > 0
+    assert transferred["metadata"]["sora_expires_at"]
+    merged = next(
+        payload
+        for payload in backend.saved
+        if payload["metadata"].get("sora_kind") == "merged"
+    )
+    assert "expires_at" not in merged
+    assert merged["ttl_seconds"] == config.ttl_days * 86400
+    conflict = next(
+        payload
+        for payload in backend.saved
+        if payload["metadata"].get("sora_kind") == "conflict"
+    )
+    assert "expires_at" not in conflict
+    assert conflict["ttl_seconds"] == config.ttl_days * 86400
+
+
 def test_dream_transfers_specialist_daily_with_provenance(tmp_path: Path) -> None:
     day = datetime(2026, 10, 26, 23, tzinfo=UTC)
     config, daily, backend = _dream_setup(tmp_path, day)
@@ -1355,6 +1515,38 @@ def test_dream_forgets_a_row_after_the_final_retry(tmp_path: Path) -> None:
     ).run()
     assert second["forgotten"]
     assert daily.count(day.date()) == 0
+
+
+def test_dream_never_forgets_a_row_after_a_validation_error(
+    tmp_path: Path,
+) -> None:
+    day = datetime(2026, 10, 26, 23, tzinfo=UTC)
+    config, daily, _ = _dream_setup(tmp_path, day)
+    daily.append("user", "Remember this.")
+
+    class RejectingBackend(FakeBackend):
+        def save_memory(self, payload: dict[str, Any]) -> dict[str, Any]:
+            raise CortexDBError(400, 'json: unknown field "expires_at"')
+
+    backend = RejectingBackend()
+    first = DreamRunner(
+        config,
+        daily,
+        backend,
+        clock=lambda: datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC),
+    ).run()
+    second = DreamRunner(
+        config,
+        daily,
+        backend,
+        clock=lambda: datetime(2026, 10, 28, 0, 0, 1, tzinfo=UTC),
+    ).run()
+
+    assert first["failed_transfers"][0]["attempts"] == 1
+    assert second["forgotten"] == []
+    assert second["failed_transfers"][0]["attempts"] == 2
+    assert second["errors"]
+    assert daily.count(day.date()) == 1
 
 
 def test_daily_only_consolidation_dedupes_and_archives(tmp_path: Path) -> None:
@@ -1420,6 +1612,35 @@ def test_memory_hook_falls_back_to_consolidation_when_unavailable(
     assert report["mode"] == "daily_only_fallback"
     assert report["longterm_unavailable"] is True
     assert daily.count(datetime(2026, 10, 26).date()) == 1
+
+
+def test_memory_hook_fallback_reports_the_backend_error(tmp_path: Path) -> None:
+    config = MemoryConfig(
+        root=tmp_path,
+        enabled=True,
+        auto_download=False,
+        dream_auto=False,
+    )
+    config.ensure_directories()
+    daily = DailyStore(
+        config.daily_dir,
+        clock=lambda: datetime(2026, 10, 26, 23, tzinfo=UTC),
+    )
+    daily.append(
+        "user",
+        "same",
+        ts=datetime(2026, 10, 26, 23, tzinfo=UTC),
+    )
+    hook = MemoryHook(config, daily=daily)
+    try:
+        report = hook.dream()
+    finally:
+        hook.close()
+    assert report["mode"] == "daily_only_fallback"
+    assert any(
+        "cortexdb-grpc is not installed" in str(error)
+        for error in report["errors"]
+    )
 
 
 def test_scheduler_pending_sees_specialist_daily(tmp_path: Path, monkeypatch) -> None:
@@ -1662,6 +1883,133 @@ def test_ttl_expires_old_memories_without_an_explicit_timestamp(tmp_path: Path) 
     report = DreamRunner(config, daily, backend, clock=lambda: now).run()
     assert "old" not in backend.memories
     assert any(action["op"] == "expire" for action in report["actions"])
+
+
+def test_dream_lifecycle_covers_memories_beyond_the_cohort_cap(
+    tmp_path: Path,
+) -> None:
+    now = datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC)
+    day = datetime(2026, 10, 26, 23, tzinfo=UTC)
+    base_config, daily, _ = _dream_setup(tmp_path, day)
+    config = MemoryConfig(
+        root=base_config.root,
+        auto_download=False,
+        dream_auto=False,
+        dream_max_memories=2,
+        dream_max_updates=10,
+    )
+    backend = FakeBackend()
+    for index in range(5):
+        backend.save_memory(
+            {
+                "memory_id": f"m-{index}",
+                "content": f"Old memory {index}",
+                "importance": 0.5,
+                "metadata": {
+                    "sora_kind": "verbatim",
+                    "dream_round": 2,
+                    "last_decay": "2026-10-25T00:00:00+00:00",
+                },
+            }
+        )
+
+    report = DreamRunner(config, daily, backend, clock=lambda: now).run()
+
+    assert report["errors"] == []
+    assert all(
+        record["importance"] == 0.49
+        for record in backend.memories.values()
+    )
+
+
+def test_dream_decay_rotates_when_updates_are_capped(tmp_path: Path) -> None:
+    now = datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC)
+    base_config, daily, _ = _dream_setup(tmp_path, now)
+    config = MemoryConfig(
+        root=base_config.root,
+        auto_download=False,
+        dream_auto=False,
+        dream_max_updates=2,
+    )
+    backend = FakeBackend()
+    for memory_id in ("a", "b", "c"):
+        backend.save_memory(
+            {
+                "memory_id": memory_id,
+                "content": f"Memory {memory_id}",
+                "importance": 0.5,
+                "metadata": {"sora_kind": "verbatim", "dream_round": 2},
+            }
+        )
+
+    DreamRunner(config, daily, backend, clock=lambda: now).run()
+    assert backend.memories["c"]["importance"] == 0.5
+
+    later = datetime(2026, 10, 28, 0, 0, 1, tzinfo=UTC)
+    DreamRunner(config, daily, backend, clock=lambda: later).run()
+    assert backend.memories["c"]["importance"] == 0.49
+
+
+def test_dream_mark_rotates_when_updates_are_capped(tmp_path: Path) -> None:
+    now = datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC)
+    base_config, daily, _ = _dream_setup(tmp_path, now)
+    config = MemoryConfig(
+        root=base_config.root,
+        auto_download=False,
+        dream_auto=False,
+        dream_max_updates=2,
+        dream_rounds=3,
+    )
+    backend = FakeBackend()
+    for memory_id in ("a", "b", "c"):
+        backend.save_memory(
+            {
+                "memory_id": memory_id,
+                "content": f"Memory {memory_id}",
+                "importance": 0.5,
+                "metadata": {
+                    "sora_kind": "verbatim",
+                    "dream_round": 1,
+                    "dream_due": "2026-10-26T00:00:00+00:00",
+                },
+            }
+        )
+
+    DreamRunner(config, daily, backend, clock=lambda: now).run()
+    assert backend.memories["a"]["metadata"]["dream_round"] == 2
+    assert backend.memories["b"]["metadata"]["dream_round"] == 2
+    assert backend.memories["c"]["metadata"]["dream_round"] == 1
+
+    later = datetime(2026, 10, 28, 0, 0, 1, tzinfo=UTC)
+    DreamRunner(config, daily, backend, clock=lambda: later).run()
+    assert backend.memories["c"]["metadata"]["dream_round"] == 2
+
+
+def test_dream_succeeds_without_zstd_support(tmp_path: Path, monkeypatch) -> None:
+    from sora_agent.memory import backup as backup_module
+
+    day = datetime(2026, 10, 26, 23, tzinfo=UTC)
+    config, daily, backend = _dream_setup(tmp_path, day)
+    daily.append("user", "Remember this.")
+    monkeypatch.setattr(backup_module, "zstd_available", lambda: False)
+
+    report = DreamRunner(
+        config,
+        daily,
+        backend,
+        clock=lambda: datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC),
+    ).run()
+
+    assert report["errors"] == []
+    assert daily.count(day.date()) == 0
+    backups = [
+        action for action in report["actions"] if action.get("op") == "backup"
+    ]
+    assert backups
+    assert all(
+        str(action.get("file") or "").endswith(".db")
+        for action in backups
+    )
 
 
 def test_recall_ranks_a_relevant_daily_hit_above_low_score_longterm(

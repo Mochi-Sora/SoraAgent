@@ -11,10 +11,10 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
 from datetime import time as clock_time
-from typing import Any
+from typing import Any, Self
 
 from .backup import BackupManager
-from .client import MemoryBackend
+from .client import CortexDBError, MemoryBackend
 from .config import MemoryConfig
 from .daily import DailyStore
 from .entities import entity_payloads, graph_hints, relation_payloads
@@ -25,6 +25,10 @@ _TOKEN_RE = re.compile(r"[A-Za-z0-9_]{2,}")
 _ARTIFACT_KINDS = {"merged", "conflict", "inferred_link"}
 _ARTIFACT_PREFIXES = ("dream:merge:", "dream:conflict:", "dream:link:")
 _NUMBER_RE = re.compile(r"\b\d+(?:[.,]\d+)?\b")
+# Lifecycle passes apply to every stored memory, not only the dream cohort
+# cap, so listing is bounded generously instead of by dream_max_memories.
+_LIFECYCLE_LIST_LIMIT = 1_000_000
+_MIN_UTC = datetime.min.replace(tzinfo=UTC)
 
 
 class DreamError(RuntimeError):
@@ -33,6 +37,17 @@ class DreamError(RuntimeError):
 
 class DreamBusy(DreamError):
     pass
+
+
+class _TransferError(str):
+    """A str error message that remembers whether a retry can ever succeed."""
+
+    permanent: bool
+
+    def __new__(cls, message: str, *, permanent: bool = False) -> Self:
+        value = super().__new__(cls, message)
+        value.permanent = permanent
+        return value
 
 
 class DreamRunner:
@@ -112,7 +127,10 @@ class DreamRunner:
                     raise DreamError("active snapshot failed: " + str(exc)) from exc
             self._transfer(report, now, dry_run, include_today)
             try:
-                memories = self.backend.list_memories(config.dream_max_memories)
+                # The whole store is listed (newest first, paged by the
+                # client) because lifecycle work below applies to every
+                # memory; dream_max_memories caps the cohort, not the view.
+                memories = self.backend.list_memories(_LIFECYCLE_LIST_LIMIT)
             except Exception as exc:  # noqa: BLE001
                 report["errors"].append("list memories: " + str(exc))
                 memories = []
@@ -209,19 +227,6 @@ class DreamRunner:
                 for message in messages:
                     message_id = int(message["id"])
                     attempts = failures.get(message_id, 0)
-                    if attempts >= 2:
-                        # Should be rare: the row survived a final retry.
-                        store.forget_messages(day, [message_id])
-                        report["forgotten"].append(
-                            {
-                                "source": label,
-                                "day": day.isoformat(),
-                                "message_id": message_id,
-                                "attempts": attempts,
-                            }
-                        )
-                        forgotten += 1
-                        continue
                     payload, error = self._payload_for(
                         store,
                         label,
@@ -237,7 +242,12 @@ class DreamRunner:
                             continue
                         new_attempts = attempts + 1
                         store.record_transfer_failure(day, [message_id], error)
-                        if new_attempts >= 2:
+                        # A 4xx validation error will not fix itself on retry,
+                        # and the verbatim daily row must never be discarded
+                        # because of a request-shape mismatch.  Transient
+                        # failures keep the documented second-night forget.
+                        permanent = bool(getattr(error, "permanent", False))
+                        if new_attempts >= 2 and not permanent:
                             store.forget_messages(day, [message_id])
                             report["forgotten"].append(
                                 {
@@ -366,13 +376,19 @@ class DreamRunner:
             metadata["specialist_name"] = self._specialist_name(agent_id)
         if redacted:
             metadata["profile_redacted"] = True
+        # CortexDB's memory_save schema takes a relative ttl_seconds integer;
+        # it rejects an absolute top-level expires_at field with HTTP 400.
+        ttl_seconds = 0
         if self.config.ttl_days > 0:
-            expires_at = (
-                day + timedelta(days=self.config.ttl_days)
-            ).isoformat()
-            metadata["sora_expires_at"] = expires_at
-        else:
-            expires_at = ""
+            expires_moment = datetime.combine(
+                day + timedelta(days=self.config.ttl_days),
+                clock_time(hour=0, minute=0),
+                tzinfo=UTC,
+            )
+            metadata["sora_expires_at"] = expires_moment.isoformat()
+            ttl_seconds = max(
+                1, int((expires_moment - self.now()).total_seconds())
+            )
         entity_names, relations = ([], []) if dry_run else graph_hints(
             self.backend, content
         )
@@ -386,8 +402,8 @@ class DreamRunner:
             "importance": 0.5,
             "metadata": metadata,
         }
-        if expires_at:
-            payload["expires_at"] = expires_at
+        if ttl_seconds:
+            payload["ttl_seconds"] = ttl_seconds
         if entity_names:
             payload["entities"] = entity_payloads(entity_names)
         if relations:
@@ -395,7 +411,9 @@ class DreamRunner:
         if dry_run:
             return payload, ""
         attempts = 2 if attempts_before <= 0 else 1
-        error = f"save {memory_id}: no attempt ran"
+        error: _TransferError = _TransferError(
+            f"save {memory_id}: no attempt ran"
+        )
         for _ in range(attempts):
             try:
                 existing = self.backend.get_memory(memory_id)
@@ -405,7 +423,12 @@ class DreamRunner:
                         raise DreamError("verification failed for " + memory_id)
                 return payload, ""
             except Exception as exc:  # noqa: BLE001 - retry on the spot
-                error = f"save {memory_id}: {exc}"
+                permanent = _is_permanent_save_error(exc)
+                error = _TransferError(
+                    f"save {memory_id}: {exc}", permanent=permanent
+                )
+                if permanent:
+                    break
         return None, error
 
     def _specialist_name(self, agent_id: str) -> str:
@@ -541,9 +564,9 @@ class DreamRunner:
                 "supersedes": ids,
             }
             if self.config.ttl_days > 0:
-                payload["expires_at"] = (
-                    now + timedelta(days=self.config.ttl_days)
-                ).isoformat()
+                expires = now + timedelta(days=self.config.ttl_days)
+                metadata["sora_expires_at"] = expires.isoformat()
+                payload["ttl_seconds"] = int(self.config.ttl_days * 86400)
             report["actions"].append(
                 {
                     "op": "merge",
@@ -608,6 +631,13 @@ class DreamRunner:
                     rounds.get(left_id, 1), rounds.get(right_id, 1)
                 )
                 content = f"Conflicting records:\n- [{left_id}] {_brief(left_text)}\n- [{right_id}] {_brief(right_text)}"
+                metadata = {
+                    "sora_kind": "conflict",
+                    "durable": True,
+                    "sources": [left_id, right_id],
+                    "dream_round": target_round,
+                    "dream_due": self._due_for(target_round, now),
+                }
                 payload = {
                     "memory_id": conflict_id,
                     "user_id": left_user,
@@ -615,18 +645,12 @@ class DreamRunner:
                     "content": content,
                     "importance": 0.8,
                     "supersedes": [left_id, right_id],
-                    "metadata": {
-                        "sora_kind": "conflict",
-                        "durable": True,
-                        "sources": [left_id, right_id],
-                        "dream_round": target_round,
-                        "dream_due": self._due_for(target_round, now),
-                    },
+                    "metadata": metadata,
                 }
                 if self.config.ttl_days > 0:
-                    payload["expires_at"] = (
-                        now + timedelta(days=self.config.ttl_days)
-                    ).isoformat()
+                    expires = now + timedelta(days=self.config.ttl_days)
+                    metadata["sora_expires_at"] = expires.isoformat()
+                    payload["ttl_seconds"] = int(self.config.ttl_days * 86400)
                 report["conflicts"].append(
                     {
                         "memory_id": conflict_id,
@@ -900,7 +924,16 @@ class DreamRunner:
         dry_run: bool,
     ) -> None:
         updates = 0
-        for record in records:
+        # Rotate the capped pass so every memory is reached over time: records
+        # that have never decayed (or decayed longest ago) go first.
+        ordered = sorted(
+            records,
+            key=lambda record: (
+                _timestamp_or_min(_metadata(record).get("last_decay")),
+                str(record.get("id")),
+            ),
+        )
+        for record in ordered:
             if updates >= self.config.dream_max_updates:
                 report["caps_hit"].append("dream_max_updates")
                 break
@@ -953,30 +986,20 @@ class DreamRunner:
     ) -> set[str]:
         removed = 0
         removed_ids: set[str] = set()
+        expiring: list[tuple[datetime, dict[str, Any]]] = []
         for record in records:
+            moment = _expiry_moment(record, self.config.ttl_days)
+            if moment is None or moment > now:
+                continue
+            expiring.append((moment, record))
+        # Earliest expiry first keeps the capped pass deterministic and lets
+        # the next run continue with whatever did not fit in this one.
+        expiring.sort(key=lambda item: (item[0], str(item[1].get("id"))))
+        for _, record in expiring:
             if removed >= self.config.dream_max_updates:
+                report["caps_hit"].append("dream_max_updates")
                 break
             memory_id = str(record.get("id"))
-            metadata = _metadata(record)
-            expires = record.get("expires_at") or metadata.get("sora_expires_at") or metadata.get("expires_at")
-            if not expires and self.config.ttl_days > 0:
-                source_day = str(metadata.get("source_day") or "").strip()
-                if source_day:
-                    try:
-                        expires = (
-                            date.fromisoformat(source_day)
-                            + timedelta(days=self.config.ttl_days)
-                        ).isoformat()
-                    except ValueError:
-                        expires = None
-            if not expires:
-                continue
-            try:
-                moment = _parse_iso(str(expires))
-            except ValueError:
-                continue
-            if moment > now:
-                continue
             report["actions"].append(
                 {
                     "op": "expire",
@@ -1007,7 +1030,18 @@ class DreamRunner:
     ) -> None:
         updates = 0
         skipped = skip or set()
-        for memory_id in cohort:
+        # Rotate the capped pass by last mark time so memories beyond the
+        # update cap are not starved by a stable ID ordering.
+        ordered = sorted(
+            cohort,
+            key=lambda memory_id: (
+                _timestamp_or_min(
+                    _metadata(by_id.get(memory_id, {})).get("dream_last_run")
+                ),
+                memory_id,
+            ),
+        )
+        for memory_id in ordered:
             if memory_id in skipped:
                 continue
             if updates >= self.config.dream_max_updates:
@@ -1162,6 +1196,48 @@ class DreamRunner:
                         fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
                 except OSError:
                     pass
+
+
+def _timestamp_or_min(value: Any) -> datetime:
+    if not value:
+        return _MIN_UTC
+    try:
+        return _parse_iso(str(value))
+    except (TypeError, ValueError):
+        return _MIN_UTC
+
+
+def _expiry_moment(
+    record: dict[str, Any], ttl_days: int
+) -> datetime | None:
+    metadata = _metadata(record)
+    expires = (
+        record.get("expires_at")
+        or metadata.get("sora_expires_at")
+        or metadata.get("expires_at")
+    )
+    if not expires and ttl_days > 0:
+        source_day = str(metadata.get("source_day") or "").strip()
+        if source_day:
+            try:
+                expires = (
+                    date.fromisoformat(source_day) + timedelta(days=ttl_days)
+                ).isoformat()
+            except ValueError:
+                expires = None
+    if not expires:
+        return None
+    try:
+        return _parse_iso(str(expires))
+    except (TypeError, ValueError):
+        return None
+
+
+def _is_permanent_save_error(exc: Exception) -> bool:
+    if not isinstance(exc, CortexDBError):
+        return False
+    status = int(exc.status or 0)
+    return 400 <= status < 500 and status not in {408, 429}
 
 
 def _already_redacted(content: str) -> bool:

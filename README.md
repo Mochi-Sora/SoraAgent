@@ -136,7 +136,8 @@ No model key yet? Choose the offline mock provider in setup and try the full loo
   - `openai>=1.0` for the OpenAI-compatible provider (`pip install 'sora-agent[openai]'`).
   - `zstandard>=0.22` for compressed memory backups on Python < 3.14
     (`pip install 'sora-agent[memory]'`). On Python 3.14+ the standard library
-    `compression.zstd` module is used instead.
+    `compression.zstd` module is used instead; without zstd support, memory
+    snapshots are stored uncompressed and dreaming still works.
   - `typer`, `rich`, and `questionary` for the guided `sora` command
     (`pip install 'sora-agent[cli]'`). The core library never imports them.
   - `pypdf>=4` for PDF attachment text extraction
@@ -1385,7 +1386,9 @@ optional rules → decay → expire → mark → post-consolidation backup → r
   plaintext HTTP to non-loopback hosts (including redirects) and each install
   is protected by a single-instance lock. Existing binaries must match the
   checksum recorded at download time (or `SORA_MEMORY_SIDECAR_SHA256`) before
-  they are executed. The chosen endpoint is written to
+  they are executed; with auto-download enabled, a stale or unverified binary
+  is replaced by a fresh verified download instead of blocking the sidecar.
+  The chosen endpoint is written to
   `~/.sora_agent/memory/sidecar.json` (0600); after a gateway or CLI restart a
   new process adopts the healthy running sidecar instead of trying to start a
   second one. On Linux it also discovers an already-running child through
@@ -1406,8 +1409,12 @@ optional rules → decay → expire → mark → post-consolidation backup → r
   `specialist_id`, and the specialist name. Only successfully transferred rows
   are deleted; rows appended during the run stay for the next dream. A row that
   fails transfer is retried immediately, then kept for the next midnight; a
-  second nightly failure forgets it (deleted and recorded in the report). New
-  memories are marked half-done (`dream_round=1`, due next midnight); the next
+  second nightly transient failure forgets it (deleted and recorded in the
+  report), while a CortexDB 4xx validation error (such as a rejected request
+  field) keeps the verbatim row and only records the failed transfer. Transfers
+  carry a relative `ttl_seconds` value derived from `SORA_MEMORY_TTL_DAYS`, the
+  field CortexDB's `memory_save` accepts, alongside `sora_expires_at` metadata.
+  New memories are marked half-done (`dream_round=1`, due next midnight); the next
   run processes them alongside the new daily rows and marks them complete
   (`dream_round=2`, `dream_due=null`). The pipeline deduplicates exact
   normalized memories, resolves conflicting numeric claims into a durable
@@ -1418,13 +1425,18 @@ optional rules → decay → expire → mark → post-consolidation backup → r
   community pass, generates transient two-hop link
   diagnostics, optionally applies configured rules, decays importance once
   per UTC day for every memory (default ×0.98, floor 0.05), expires records by
-  explicit `expires_at` or the default TTL, and writes a JSON report.
+  explicit `expires_at` or the default TTL, and writes a JSON report. Lifecycle
+  passes list the whole store rather than only the `dream_max_memories`
+  cohort window, and capped decay/mark passes rotate by last-run time (expiry
+  runs earliest-first) so memories beyond `dream_max_updates` are not starved.
   Durable graph relationships come from CortexDB entities/relations. A merged
   canonical record and a conflict record are retained with `durable: true`,
   and their source records are marked superseded; only transient `dream:link`
   diagnostics and pre-durable artifacts are removed at the end of the run.
   `dream_community` labels are persisted metadata but are not yet consumed by
-  recall. A file lock (`dream.lock`) makes concurrent dreams fail fast.
+  recall. A file lock (`dream.lock`) makes concurrent dreams fail fast. If the
+  sidecar is unavailable, the fallback consolidation report records the backend
+  error in `errors` so the failure is visible in `sora-memory dream` and logs.
 - **Daily-only mode**: if memory is disabled (or enabled but CortexDB is
   unavailable), daily stores are the whole memory. No transfer, relationships,
   fact extraction, conflicts, or decay run. A simple consolidator deduplicates
@@ -1437,14 +1449,19 @@ optional rules → decay → expire → mark → post-consolidation backup → r
   configured UTC hour (default midnight) and performs a startup catch-up if
   work is pending in main or specialist daily stores.
 - **Backups**: long-term snapshots use `VACUUM INTO` + `PRAGMA integrity_check`,
-  zstd compression, SHA-256 manifests, and retention of 4 active / 14 daily /
-  8 weekly / 12 monthly snapshots. A pre- and post-consolidation active
-  snapshot are written; the previous remains archived. Specialist daily
-  snapshots live under `~/.sora_agent/memory backup/specialists/<id>/` with a
-  per-specialist `latest.json`. Missing zstd support is reported as an
-  actionable `BackupError`. Pruning accepts only plain filenames that resolve
-  inside the backup directory. Restore verifies the manifest checksum and
-  integrity and preserves the previous DB as `*.pre-restore-<stamp>`.
+  zstd compression when available, SHA-256 manifests, and retention of 4
+  active / 14 daily / 8 weekly / 12 monthly snapshots. Without zstd support
+  (Python < 3.14 without `zstandard`) snapshots are stored as plain `.db` files
+  with the same manifests, checksums, pruning, and restore path, so dreaming and
+  daily consolidation never abort on the missing package. A pre- and
+  post-consolidation active snapshot are written; the previous remains
+  archived. Specialist daily snapshots live under `~/.sora_agent/memory
+  backup/specialists/<id>/` with a per-specialist `latest.json`. Restoring a
+  `.zst` snapshot without zstd support is reported as an actionable
+  `BackupError`; plain snapshots restore without it. Pruning accepts only
+  plain filenames that resolve inside the backup directory. Restore verifies
+  the manifest checksum and integrity and preserves the previous DB as
+  `*.pre-restore-<stamp>`.
 
 ### Key configuration
 

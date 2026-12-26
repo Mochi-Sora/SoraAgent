@@ -452,8 +452,21 @@ class SidecarManager:
     def _ensure_binary(self) -> Path:
         path = self.config.sidecar_path
         if path.exists() and os.access(path, os.X_OK):
-            self._verify_binary(path)
-            return path
+            try:
+                self._verify_binary(path)
+                return path
+            except SidecarError as exc:
+                if not self.config.auto_download:
+                    raise
+                # A binary from an older sidecar_version (or one that no
+                # longer matches its pin) is replaced by a fresh verified
+                # download instead of blocking the sidecar forever.
+                try:
+                    return self.download()
+                except SidecarError as download_exc:
+                    raise SidecarError(
+                        f"{exc}; re-download failed: {download_exc}"
+                    ) from download_exc
         if not self.config.auto_download:
             raise SidecarError(
                 "cortexdb-grpc is not installed at " + str(path)

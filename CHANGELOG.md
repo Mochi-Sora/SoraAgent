@@ -6,6 +6,24 @@ Versions before 0.2.0 were development builds: they were not tagged or published
 as GitHub releases, so the 0.1.x entries below are history rather than
 installable tags.
 
+## [Unreleased]
+
+### Fixed
+
+- **Dream consolidation:** CortexDB `memory_save` payloads now send the
+  supported `ttl_seconds` field instead of a top-level `expires_at` (rejected
+  with HTTP 400), so daily transfers, merged records, and conflict records work
+  against the real sidecar with the default TTL. CortexDB 4xx validation errors
+  no longer delete daily rows through the second-night forget path, daily-only
+  fallbacks report the backend error, and a stale or unverified `cortexdb-grpc`
+  binary is re-downloaded when auto-download is enabled.
+- **Dream lifecycle and backups:** lifecycle passes now list the full store
+  instead of only the `dream_max_memories` window; capped decay/mark passes
+  rotate by last-run time and expiries run earliest-first so memories are no
+  longer starved. Memory snapshots fall back to plain `.db` files when zstd
+  support is unavailable (restore handles both formats), so dreaming and daily
+  consolidation work on Python 3.11–3.13 without `zstandard`.
+
 ## [0.5.6] - 2026-12-26
 
 ### Changed

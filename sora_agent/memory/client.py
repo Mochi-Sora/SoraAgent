@@ -220,8 +220,10 @@ class CortexDBClient:
     def list_memories(self, limit: int = 500) -> list[dict[str, Any]]:
         memories: list[dict[str, Any]] = []
         cursor = ""
-        page_limit = max(1, min(int(limit), 500))
-        for _ in range(1000):
+        limit = max(1, int(limit))
+        page_limit = min(limit, 500)
+        max_pages = min(10_000, (limit + page_limit - 1) // page_limit + 1)
+        for _ in range(max_pages):
             payload: dict[str, Any] = {"limit": page_limit}
             if cursor:
                 payload["cursor"] = cursor
