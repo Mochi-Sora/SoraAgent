@@ -283,6 +283,7 @@ class ChatHandler:
         self._last_report: Any = None
         self._last_efficiency: TrajectoryMetrics | None = None
         self._lock = threading.Lock()
+        self._turn_lock = threading.Lock()
 
     def _state_manager(self) -> StateManager | None:
         if not self.state_enabled:
@@ -331,6 +332,11 @@ class ChatHandler:
         return f"{inbound.channel}:{sender}"[:200]
 
     def handle(self, inbound: InboundMessage) -> str | TurnReply:
+        """Run one turn; concurrent callers wait for the running turn."""
+        with self._turn_lock:
+            return self._handle_locked(inbound)
+
+    def _handle_locked(self, inbound: InboundMessage) -> str | TurnReply:
         """Run one turn and return the text to send back."""
         key = UNIFIED_SESSION_KEY
         token = CancelToken()
@@ -409,9 +415,11 @@ class ChatHandler:
                     )
                 )
         except BaseException:
-            # Keep the user's turn even when the provider/tool run failed.
+            # Keep the user's turn even when the provider/tool run failed,
+            # unless a reset happened while this turn was running.
             with self._lock:
-                self._append_history([user_message])
+                if self._generation == generation:
+                    self._append_history([user_message])
             raise
         finally:
             with contextlib.suppress(AttributeError):
@@ -421,12 +429,6 @@ class ChatHandler:
                     self._active = None
         self._notify("after_run", run, state)
 
-        with self._lock:
-            if self._generation != generation:
-                # A /reset happened while this turn was running.  Keep the
-                # fresh conversation instead of resurrecting old history.
-                return ""
-
         reply = _reply_text(run)
         report = None
         efficiency = None
@@ -435,12 +437,14 @@ class ChatHandler:
             report = self.quality.evaluate(trajectory)
             efficiency = trajectory_metrics(trajectory)
         with self._lock:
+            if self._generation != generation:
+                # A /reset happened while this turn was running.  Keep the
+                # fresh conversation instead of resurrecting old history.
+                return ""
             self._last_metrics = run.metrics
             self._last_stop = run.stop_reason
             self._last_report = report
             self._last_efficiency = efficiency
-
-        with self._lock:
             self._append_history([user_message, Message("assistant", reply)])
         delivered = writer.finish(run) if writer is not None else False
         if writer is None:

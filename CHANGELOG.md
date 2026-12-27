@@ -6,6 +6,29 @@ Versions before 0.2.0 were development builds: they were not tagged or published
 as GitHub releases, so the 0.1.x entries below are history rather than
 installable tags.
 
+## [Unreleased]
+
+### Fixed
+
+- **Migration safety:** first-run legacy migration archives only recognized
+  legacy session files. Unrelated files and subdirectories in
+  `paths.session_root` or the legacy folder are left untouched, and a legacy
+  directory is removed only when it is empty.
+- **Protocol scopes:** `specialists.*` and `media.upload` now require the
+  `chat` scope, and `calendar.list` / `media.fetch` require `chat:read`.
+  Previously any authenticated session (including observe-only companion
+  tokens) could call these endpoints.
+- **Reset handling:** `/reset` during a failing turn no longer restores the
+  pre-reset user message. The reset check and history append now share one
+  lock, and concurrent `ChatHandler.handle()` calls are serialized by a turn
+  lock.
+- **History store:** write failures now propagate instead of only logging;
+  `save([])` empties the history file instead of leaving the old record in
+  place.
+- **Protocol docs:** `chat.history` invalid-parameter errors are documented as
+  `core.bad_request`, matching the implementation, and the scope
+  requirements for `specialists.*`, `calendar.*`, and `media.*` are listed.
+
 ## [0.5.7] - 2026-12-26
 
 ### Changed

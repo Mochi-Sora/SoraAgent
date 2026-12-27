@@ -8,6 +8,8 @@ import sqlite3
 import stat
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest  # pyright: ignore[reportMissingImports]
@@ -501,3 +503,127 @@ def test_migration_from_the_default_legacy_root_when_custom_root_was_used(
 
     assert report["migrated"] is True
     assert [message.content for message in store.load()] == ["carried"]
+
+
+def test_migration_leaves_unrelated_files_in_the_session_root(tmp_path: Path):
+    root = tmp_path / "shared"
+    root.mkdir()
+    (root / "notes.txt").write_text("keep me", encoding="utf-8")
+    (root / "other").mkdir()
+    (root / "other" / "x.txt").write_text("x", encoding="utf-8")
+    legacy = tmp_path / "legacy"
+    _write_legacy(legacy, "desktop:main", [Message("user", "carried")])
+    store = UnifiedSessionStore(root)
+
+    report = migrate_session_history(store, legacy_roots=[legacy])
+
+    assert report["migrated"] is True
+    assert [message.content for message in store.load()] == ["carried"]
+    assert (root / "notes.txt").read_text(encoding="utf-8") == "keep me"
+    assert (root / "other" / "x.txt").read_text(encoding="utf-8") == "x"
+    assert not legacy.exists()
+    assert len(list((root / "archive").rglob("*.json"))) == 1
+
+
+def test_migration_keeps_unrecognized_files_in_the_legacy_root(tmp_path: Path):
+    legacy = tmp_path / "sessions"
+    _write_legacy(legacy, "desktop:main", [Message("user", "carried")])
+    (legacy / "corrupt.json").write_text("{not json", encoding="utf-8")
+    (legacy / "README.txt").write_text("notes", encoding="utf-8")
+    store = UnifiedSessionStore(tmp_path / "session")
+
+    report = migrate_session_history(store, legacy_roots=[legacy])
+
+    assert report["migrated"] is True
+    assert report["archived"] == 1
+    assert (legacy / "corrupt.json").exists()
+    assert (legacy / "README.txt").exists()
+    assert not (legacy / "desktop_main.json").exists()
+
+
+def test_save_empty_replaces_history_with_nothing(tmp_path: Path):
+    store = UnifiedSessionStore(tmp_path)
+    store.save([Message("user", "hello"), Message("assistant", "hi")])
+
+    store.save([])
+
+    assert store.load() == []
+    assert not store.history_path.exists()
+
+
+def test_save_propagates_write_failures(tmp_path: Path):
+    store = UnifiedSessionStore(tmp_path)
+    store.history_path.mkdir()
+
+    with pytest.raises(OSError):
+        store.save([Message("user", "hello")])
+
+    assert list(tmp_path.glob("*.tmp")) == []
+    assert list(tmp_path.glob(".*.tmp")) == []
+
+
+def test_reset_during_failed_turn_does_not_restore_the_user_message(tmp_path: Path):
+    store = UnifiedSessionStore(tmp_path)
+    handler: ChatHandler
+
+    class FailingProvider:
+        def complete_turn(self, messages, tools) -> ModelTurn:
+            handler.reset()
+            raise KeyboardInterrupt("provider interrupted")
+
+    handler = ChatHandler(
+        FailingProvider(),
+        sessions=store,
+        streaming=False,
+        quality=False,
+    )
+
+    with pytest.raises(KeyboardInterrupt, match="provider interrupted"):
+        handler.handle(_inbound("doomed turn"))
+
+    assert store.load() == []
+
+
+def test_concurrent_handle_calls_are_serialized(tmp_path: Path):
+    store = UnifiedSessionStore(tmp_path)
+    lock = threading.Lock()
+    started = threading.Event()
+    release = threading.Event()
+    active = 0
+    peak = 0
+
+    class BlockingProvider:
+        def complete_turn(self, messages, tools) -> ModelTurn:
+            nonlocal active, peak
+            with lock:
+                active += 1
+                peak = max(peak, active)
+            started.set()
+            release.wait(2)
+            with lock:
+                active -= 1
+            return ModelTurn(text="ok")
+
+    handler = ChatHandler(
+        BlockingProvider(),
+        sessions=store,
+        streaming=False,
+        quality=False,
+    )
+    first = threading.Thread(target=handler.handle, args=(_inbound("one"),))
+    first.start()
+    assert started.wait(2)
+    second = threading.Thread(target=handler.handle, args=(_inbound("two"),))
+    second.start()
+    time.sleep(0.05)
+    release.set()
+    first.join(3)
+    second.join(3)
+
+    assert peak == 1
+    assert [message.content for message in store.load()] == [
+        "one",
+        "ok",
+        "two",
+        "ok",
+    ]

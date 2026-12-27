@@ -241,6 +241,7 @@ class UnifiedSessionStore:
                 ts = str(provided[index] or "").strip()
             stamped.append((message, ts))
         if not stamped:
+            self.history_path.unlink(missing_ok=True)
             return
         stamped = stamped[-self.max_messages :]
         fallback = _iso(self.clock())
@@ -292,8 +293,6 @@ class UnifiedSessionStore:
             except OSError:
                 pass
             os.replace(temporary_path, target)
-        except OSError as exc:
-            log.warning("conversation history write failed: %s", exc)
         finally:
             if temporary_path.exists():
                 try:
@@ -345,9 +344,11 @@ def migrate_session_history(
     """Promote the old keyed-session store into ``store`` (once, idempotent).
 
     The newest unified record wins; otherwise the newest ``desktop:*`` legacy
-    session is promoted, then the newest legacy session. All old files are moved
-    into ``<store root>/archive/legacy-sessions-<UTC stamp>/`` and never
-    deleted. If the new history file already exists this is a no-op.
+    session is promoted, then the newest legacy session. All recognized legacy
+    session files are moved into
+    ``<store root>/archive/legacy-sessions-<UTC stamp>/`` and never deleted;
+    unrelated files are left untouched. If the new history file already exists
+    this is a no-op.
     """
 
     report: dict[str, Any] = {
@@ -369,7 +370,8 @@ def migrate_session_history(
         if store.history_path.exists():
             return report
         candidates: list[tuple[float, Path, str, list[Any]]] = []
-        for root in roots:
+        legacy_files: list[tuple[int, Path]] = []
+        for index, root in enumerate(roots):
             if not root.is_dir():
                 continue
             for path in sorted(root.glob("*.json")):
@@ -384,6 +386,7 @@ def migrate_session_history(
                 except OSError:
                     mtime = 0.0
                 candidates.append((mtime, path, key, raw_messages))
+                legacy_files.append((index, path))
         if not candidates:
             return report
         unified = [
@@ -420,7 +423,9 @@ def migrate_session_history(
                 "messages": count,
             }
         )
-        report["archived"] = _archive_legacy_roots(store, roots)
+        report["archived"] = _archive_legacy_roots(
+            store, legacy_files, roots=roots
+        )
         if daily_dir is not None:
             report["daily"] = _migrate_daily_sessions(
                 Path(daily_dir).expanduser(), UNIFIED_SESSION_KEY
@@ -470,43 +475,51 @@ def _read_legacy_record(path: Path) -> tuple[str, list[Any]] | None:
 
 
 def _archive_legacy_roots(
-    store: UnifiedSessionStore, roots: Sequence[Path]
+    store: UnifiedSessionStore,
+    legacy_files: Sequence[tuple[int, Path]],
+    *,
+    roots: Sequence[Path],
 ) -> int:
+    """Move recognized legacy session files out of their roots.
+
+    Only the files discovered as legacy records are archived; unrelated files
+    and subdirectories are never touched. A legacy root directory is removed
+    only when it becomes empty.
+    """
+
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     archive_root = store.root / ARCHIVE_DIRNAME / f"legacy-sessions-{stamp}"
     moved = 0
-    protected = {HISTORY_FILENAME, LOCK_FILENAME, ".migrate.lock"}
-    for index, root in enumerate(roots):
-        if not root.is_dir():
+    for index, child in legacy_files:
+        if not child.is_file():
             continue
-        target_root = archive_root if len(roots) == 1 else archive_root / f"root-{index}"
-        for child in sorted(root.iterdir()):
-            if child.name in protected:
-                continue
-            if root == store.root and child == store.root / ARCHIVE_DIRNAME:
-                continue
+        target_root = (
+            archive_root if len(roots) == 1 else archive_root / f"root-{index}"
+        )
+        try:
+            target_root.mkdir(parents=True, exist_ok=True)
             try:
-                target_root.mkdir(parents=True, exist_ok=True)
-                try:
-                    os.chmod(archive_root.parent, 0o700)
-                    os.chmod(archive_root, 0o700)
-                    os.chmod(target_root, 0o700)
-                except OSError:
-                    pass
-                destination = target_root / child.name
-                if destination.exists():
-                    destination = target_root / f"{child.stem}-{int(time.time() * 1000)}{child.suffix}"
-                shutil.move(str(child), str(destination))
-                moved += 1
-            except OSError as exc:
-                log.warning(
-                    "could not archive legacy session entry %s: %s", child, exc
-                )
-        if root != store.root:
-            try:
-                root.rmdir()
+                os.chmod(archive_root.parent, 0o700)
+                os.chmod(archive_root, 0o700)
+                os.chmod(target_root, 0o700)
             except OSError:
                 pass
+            destination = target_root / child.name
+            if destination.exists():
+                destination = (
+                    target_root / f"{child.stem}-{int(time.time() * 1000)}{child.suffix}"
+                )
+            shutil.move(str(child), str(destination))
+            moved += 1
+        except OSError as exc:
+            log.warning("could not archive legacy session file %s: %s", child, exc)
+    for root in roots:
+        if root == store.root:
+            continue
+        try:
+            root.rmdir()
+        except OSError:
+            pass
     return moved
 
 

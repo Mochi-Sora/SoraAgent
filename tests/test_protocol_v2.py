@@ -313,6 +313,52 @@ def test_scope_enforcement() -> None:
     assert denied.error["details"] == {"required": ["chat"]}
 
 
+def test_default_scopes_cover_specialists_calendar_and_media() -> None:
+    store = TokenStore(now=lambda: 1_000)
+    observer = store.issue("observer", {SCOPE_OBSERVE})
+    member = store.issue("member", {SCOPE_CHAT, SCOPE_CHAT_READ})
+    server = _server(trust_loopback=False, token_store=store)
+    requests = (
+        "specialists.list",
+        "specialists.delete",
+        "calendar.list",
+        "media.upload",
+        "media.fetch",
+    )
+    for name in requests:
+        server.register(name, lambda _session, _params: {"ok": True})
+
+    observer_session = server.new_session(loopback=False)
+    _response(asyncio.run(server.process(observer_session, _hello(token=observer.token))))
+    member_session = server.new_session(loopback=False)
+    _response(
+        asyncio.run(
+            server.process(
+                member_session, _hello(token=member.token, request_id="h-2")
+            )
+        )
+    )
+
+    for name in requests:
+        denied = _response(
+            asyncio.run(
+                server.process(
+                    observer_session, encode_frame(request_frame("d-1", name, {}))
+                )
+            )
+        )
+        assert denied.error is not None, name
+        assert denied.error["code"] == ERROR_UNAUTHORIZED, name
+        allowed = _response(
+            asyncio.run(
+                server.process(
+                    member_session, encode_frame(request_frame("a-1", name, {}))
+                )
+            )
+        )
+        assert allowed.ok, name
+
+
 def test_unknown_request_is_unsupported() -> None:
     server = _server()
     session = server.new_session(loopback=True)

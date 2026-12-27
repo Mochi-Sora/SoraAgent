@@ -19,6 +19,7 @@ from .auth import (
     DEFAULT_PAIRING_SCOPES,
     SCOPE_ADMIN,
     SCOPE_CHAT,
+    SCOPE_CHAT_READ,
     SCOPE_MEMORY_READ,
     SCOPE_OBSERVE,
     SCOPE_OFFICE,
@@ -584,6 +585,9 @@ class ProtocolServer:
         return frozenset(
             {
                 "chat": {SCOPE_CHAT},
+                "specialists": {SCOPE_CHAT},
+                "calendar": {SCOPE_CHAT_READ},
+                "media": {SCOPE_CHAT},
                 "memory": {SCOPE_MEMORY_READ},
                 "events": {SCOPE_OBSERVE},
                 "plugins": {SCOPE_PLUGINS},

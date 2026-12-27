@@ -364,7 +364,7 @@ constant `session_id: "main"`; clients do not select or create conversations.
 - `chat.history` reads the unified conversation file fresh on every request, so
   turns appended by another surface or written to a shared session folder are
   visible without reconnecting.
-- Invalid `limit`/`before` types return `chat.bad_request`. An empty
+- Invalid `limit`/`before` types return `core.bad_request`. An empty
   conversation returns an empty `messages` list and `next_cursor: null`.
 
 **Open item:** payload schemas, replacement semantics, and approval deadlines.
@@ -548,8 +548,8 @@ added by adapters.
 
 | Scope | Grants |
 |---|---|
-| `chat` | Send turns, approvals, interrupts |
-| `chat:read` | Read conversation history (`chat.history`); `sessions:read` is accepted as a legacy alias and normalized to `chat:read` |
+| `chat` | Send turns, approvals, interrupts; manage specialists; upload media |
+| `chat:read` | Read conversation history (`chat.history`), calendar (`calendar.list`), and stored media (`media.fetch`); `sessions:read` is a legacy alias normalized to `chat:read` |
 | `memory:read` | Memory statistics and search |
 | `observe` | Subscribe to events |
 | `office` | Office namespaces |
@@ -560,6 +560,9 @@ added by adapters.
 - A token may carry multiple scopes.
 - Out-of-scope requests return `core.unauthorized`.
 - Non-loopback connections require TLS and a token.
+- `specialists.*` and `media.upload` require `chat`; `calendar.list` and
+  `media.fetch` require `chat:read`. Observer-only tokens are rejected for
+  these requests.
 
 Expiry and revocation are implemented in the in-memory store. Persistent storage
 and rotation remain open.
