@@ -37,6 +37,7 @@ dev = [
   "rich>=13",
   "questionary>=2",
   "pypdf>=4",
+  "websockets>=15,<17",
 ]
 
 [project.scripts]
