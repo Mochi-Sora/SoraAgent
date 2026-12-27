@@ -2,8 +2,8 @@
 
 | Field | Value |
 |---|---|
-| Status | 2.2.0 — Published 2026-12-26 |
-| Version | 2.2.0 |
+| Status | 2.2.1 — Published 2026-12-27 |
+| Version | 2.2.1 |
 | Owner | SoraAgent |
 | Canonical location | This document (`sora_agent/docs/protocol/v2.md`) |
 | Supersedes | SoraDesk ⇄ SoraAgent bridge protocol v1 (frozen) |
@@ -30,6 +30,12 @@
 > `~/.sora_agent/session/history.json` (`paths.session_root` /
 > `SORA_SESSION_ROOT`) and retains `limits.max_history_messages` messages
 > (default 500, config-only). The frame version remains `2`.
+>
+> **2.2.1 (SoraAgent 0.5.8):** clarifies scope enforcement — `specialists.*`
+> and `media.upload` require `chat`, while `chat.history`, `calendar.list`, and
+> `media.fetch` require `chat:read`; invalid `chat.history` `limit`/`before`
+> values return `core.bad_request`. No wire shape changes; the frame version
+> remains `2`.
 
 ---
 
@@ -191,7 +197,7 @@ Result:
   "id": "h-1",
   "ok": true,
   "result": {
-    "server": {"name": "SoraAgent", "version": "0.5.7", "adapter": "sora-desktop", "adapter_version": "0.3.3"},
+    "server": {"name": "SoraAgent", "version": "0.5.8", "adapter": "sora-desktop", "adapter_version": "0.3.4"},
     "protocol": 2,
     "namespaces": ["core", "chat", "memory", "calendar", "media", "specialists", "events"],
     "capabilities": ["chat.streaming", "chat.history", "specialists", "core.update"],
@@ -637,8 +643,11 @@ Rules:
 
 Spec revisions: 2.0.0 published 2026-12-10 with SoraAgent 0.4.3; 2.1.0 published
 2026-12-26 with SoraAgent 0.5.6 (unified conversation, `chat.history`,
-`sessions` namespace deprecated); 2.2.0 published 2026-12-26 with SoraAgent 0.5.7 (single-session history file
-at `~/.sora_agent/session/history.json`, `sessions` namespace removed).
+`sessions` namespace deprecated); 2.2.0 published 2026-12-26 with SoraAgent
+0.5.7 (single-session history file at `~/.sora_agent/session/history.json`,
+`sessions` namespace removed); 2.2.1 published 2026-12-27 with SoraAgent 0.5.8
+(scope enforcement clarified for `specialists.*`, `calendar.*`, and `media.*`;
+`chat.history` invalid-parameter errors documented as `core.bad_request`).
 
 ---
 

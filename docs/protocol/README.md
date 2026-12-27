@@ -6,7 +6,7 @@ and future products.
 
 | Document | Purpose |
 |---|---|
-| [v2.md](./v2.md) | The Sora Protocol v2 specification (2.2.0) |
+| [v2.md](./v2.md) | The Sora Protocol v2 specification (2.2.1) |
 | [v1-to-v2.md](./v1-to-v2.md) | Frame-by-frame migration guide |
 
 **v1 status:** removed in SoraAgent 0.4.4 after the 0.4.3 deprecation window.

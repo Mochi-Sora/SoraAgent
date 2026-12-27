@@ -6,7 +6,7 @@ Versions before 0.2.0 were development builds: they were not tagged or published
 as GitHub releases, so the 0.1.x entries below are history rather than
 installable tags.
 
-## [Unreleased]
+## [0.5.8] - 2026-12-27
 
 ### Fixed
 
