@@ -9,6 +9,22 @@ installable tags.
 Unreleased work is listed under `[Unreleased]` and renamed to the release
 version (with its date) when the tag is cut.
 
+## [0.5.10] - 2026-12-27
+
+### Fixed
+
+- **Bridge stays in sync on update:** `sora update` now checks for an installed
+  `sora-desktop` bridge in the same environment and upgrades it to the pinned
+  `SORADESK_BRIDGE_VERSION` when it is older. Previously SoraAgent updates left
+  an old bridge (for example 0.3.0 from a 0.5.3-era install) running, which made
+  SoraDesk report `history: unknown request type: chat.history` because the
+  bridge predates that request.
+
+### Changed
+
+- `SORADESK_BRIDGE_VERSION` is now `0.3.5`, matching SoraDesk 0.3.5, whose
+  bridge also upgrades non-editable installs during `sora-desktop update`.
+
 ## [0.5.9] - 2026-12-27
 
 ### Changed

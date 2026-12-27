@@ -318,3 +318,72 @@ def test_run_update_archive_flow_installs_and_reports(monkeypatch):
     assert update.run_update(version="main", repo="owner/repo") == 0
     assert captured["repo"] == "owner/repo"
     assert captured["extras"] == update._detected_extras()
+
+
+def test_refresh_desktop_bridge_upgrades_an_older_bridge(monkeypatch):
+    import sora_agent.cli.setup.bridge as bridge_setup
+
+    monkeypatch.setattr(update, "ui", _FakeUI())
+    monkeypatch.setattr(update, "_installed_bridge_version", lambda: "0.3.0")
+    monkeypatch.setattr(
+        bridge_setup, "SORADESK_BRIDGE_VERSION", "0.3.5", raising=True
+    )
+    calls: list[str] = []
+    monkeypatch.setattr(
+        bridge_setup,
+        "_install_desktop_bridge",
+        lambda version="": bool(calls.append(version)) or True,
+    )
+
+    assert update._refresh_desktop_bridge() == "0.3.5"
+    assert calls == ["0.3.5"]
+
+
+def test_refresh_desktop_bridge_skips_current_bridge(monkeypatch):
+    import sora_agent.cli.setup.bridge as bridge_setup
+
+    monkeypatch.setattr(update, "ui", _FakeUI())
+    monkeypatch.setattr(update, "_installed_bridge_version", lambda: "0.3.5")
+    monkeypatch.setattr(
+        bridge_setup, "SORADESK_BRIDGE_VERSION", "0.3.5", raising=True
+    )
+    monkeypatch.setattr(
+        bridge_setup,
+        "_install_desktop_bridge",
+        lambda version="": pytest.fail("should not reinstall the bridge"),
+    )
+
+    assert update._refresh_desktop_bridge() is None
+
+
+def test_refresh_desktop_bridge_skips_without_a_bridge(monkeypatch):
+    monkeypatch.setattr(update, "_installed_bridge_version", lambda: None)
+
+    assert update._refresh_desktop_bridge() is None
+
+
+def test_run_update_refreshes_the_bridge_after_installing(monkeypatch):
+    monkeypatch.setattr(update, "ui", _FakeUI())
+    monkeypatch.setattr(
+        update,
+        "_detect_install",
+        lambda: update.InstallInfo("0.1.0", None, False),
+    )
+    monkeypatch.setattr(
+        update,
+        "_resolve_target",
+        lambda *args, **kwargs: update.Target(
+            "refs/heads/main", "main (no release found)"
+        ),
+    )
+    monkeypatch.setattr(update, "_install_archive", lambda *args, **kwargs: None)
+    monkeypatch.setattr(update, "_package_version", lambda: "0.2.0")
+    refreshed: list[str] = []
+    monkeypatch.setattr(
+        update,
+        "_refresh_desktop_bridge",
+        lambda: refreshed.append("bridge") or "0.3.5",
+    )
+
+    assert update.run_update(version="main", repo="owner/repo") == 0
+    assert refreshed == ["bridge"]

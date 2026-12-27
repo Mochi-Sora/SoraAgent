@@ -13,6 +13,7 @@ modify a checkout that has uncommitted changes.
 
 from __future__ import annotations
 
+import importlib
 import importlib.metadata
 import importlib.util
 import json
@@ -554,6 +555,57 @@ def _check_archive(info: InstallInfo, target: Target) -> tuple[bool, str]:
 # ---------------------------------------------------------------------------
 
 
+def _installed_bridge_version() -> str | None:
+    """Return the sora-desktop bridge version in this interpreter, if any."""
+    try:
+        module = importlib.import_module("sora_desktop")
+    except ImportError:
+        return None
+    value = str(getattr(module, "__version__", "") or "").strip()
+    if value:
+        return value
+    try:
+        return importlib.metadata.version("sora-desktop")
+    except importlib.metadata.PackageNotFoundError:
+        return None
+
+
+def _version_key(value: str) -> tuple[int, ...]:
+    parts: list[int] = []
+    for piece in str(value or "").strip().lstrip("vV").split("."):
+        digits = ""
+        for char in piece:
+            if not char.isdigit():
+                break
+            digits += char
+        if not digits:
+            break
+        parts.append(int(digits))
+    return tuple(parts)
+
+
+def _refresh_desktop_bridge() -> str | None:
+    """Upgrade the installed sora-desktop bridge to the pinned version."""
+    installed = _installed_bridge_version()
+    if installed is None:
+        return None
+    try:
+        from .setup.bridge import SORADESK_BRIDGE_VERSION, _install_desktop_bridge
+    except ImportError:
+        return None
+    target = str(SORADESK_BRIDGE_VERSION or "").strip()
+    if not target or _version_key(target) <= _version_key(installed):
+        return None
+    ui.info(f"Updating the SoraDesk bridge from {installed} to {target}...")
+    if not _install_desktop_bridge(target):
+        ui.warning(
+            "The SoraDesk bridge could not be updated; run `sora setup` to retry."
+        )
+        return None
+    ui.success(f"Updated the SoraDesk bridge to {target}.")
+    return target
+
+
 def run_update(
     *,
     check: bool = False,
@@ -611,5 +663,12 @@ def run_update(
         ui.success(f"Updated to v{updated_version}.")
     else:
         ui.success(f"Reinstalled v{updated_version} from {target.label}.")
+    try:
+        bridge = _refresh_desktop_bridge()
+    except Exception as exc:  # noqa: BLE001 - bridge refresh must not fail the update
+        ui.warning(f"Could not refresh the SoraDesk bridge: {exc}")
+        bridge = None
+    if bridge:
+        ui.info("Restart the SoraDesk bridge to load the updated bridge.")
     ui.info("Restart any running gateway or chat to load the new code.")
     return 0
