@@ -6,6 +6,35 @@ Versions before 0.2.0 were development builds: they were not tagged or published
 as GitHub releases, so the 0.1.x entries below are history rather than
 installable tags.
 
+Unreleased work is listed under `[Unreleased]` and renamed to the release
+version (with its date) when the tag is cut.
+
+## [0.5.9] - 2026-12-27
+
+### Changed
+
+- **Protocol (spec 2.2.2):** a repeated `core.hello` reuses its live
+  pairing challenge instead of issuing a new code; `TokenStore` prunes expired
+  challenges, bounds the pending table (`max_pending=64`), and releases the
+  pending challenge when a session closes. Added `Limits.max_outbox` (default
+  1024) to bound `Session.outbox` (oldest queued event frame dropped first,
+  `dropped_frames` reported), and `close_session` removes canceller entries
+  owned by the session (`unregister_canceller` added). Schema, generated
+  types, and protocol docs updated.
+- **Webhook JWT verification:** Teams and Google Chat webhook tokens must now
+  include an `exp` claim; tokens without expiry are rejected.
+- **Installer:** the standalone Python fallback now downloads a pinned `uv`
+  release archive (0.14.0) from GitHub and verifies its SHA-256 before
+  unpacking instead of executing the remote `uv` installer script. The shell
+  installer is shellcheck-clean.
+- **CI:** adds pyright (Python 3.12), `dev/check_versions.py` metadata checks,
+  and `shellcheck install.sh`.
+- **Refactor:** `sora_agent/cli/setup.py` and `sora_agent/identity.py` are now
+  packages (`sora_agent/cli/setup/`, `sora_agent/identity/`) with re-exporting
+  `__init__.py` modules; all previous module and package attributes remain
+  importable.
+
+
 ## [0.5.8] - 2026-12-27
 
 ### Fixed

@@ -174,12 +174,13 @@ def _validate_claims(
     leeway: float,
 ) -> None:
     exp = claims.get("exp")
-    if exp is not None:
-        try:
-            if now > float(exp) + leeway:
-                raise JwtError("JWT has expired")
-        except (TypeError, ValueError) as exc:
-            raise JwtError("JWT exp claim is not a number") from exc
+    if exp is None:
+        raise JwtError("JWT exp claim is missing")
+    try:
+        if now > float(exp) + leeway:
+            raise JwtError("JWT has expired")
+    except (TypeError, ValueError) as exc:
+        raise JwtError("JWT exp claim is not a number") from exc
     nbf = claims.get("nbf")
     if nbf is not None:
         try:

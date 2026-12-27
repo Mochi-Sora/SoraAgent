@@ -146,6 +146,7 @@ pub struct Limits {
     pub max_inflight: i64,
     pub replay_window: Option<i64>,
     pub hello_timeout_ms: Option<i64>,
+    pub max_outbox: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

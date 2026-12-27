@@ -744,6 +744,61 @@ def test_cancel_handler_registration_and_concurrent_loopback_sessions() -> None:
     assert calls == ["turn"]
 
 
+def test_session_outbox_is_bounded_and_drops_oldest_event() -> None:
+    server = _server(limits=Limits(max_outbox=2))
+    session = server.new_session(loopback=True)
+    hello = _response(asyncio.run(server.process(session, _hello())), "h-1")
+    assert hello["result"]["limits"]["max_outbox"] == 2
+    session.drain()
+
+    session.send({"v": 2, "id": "r-1", "ok": True, "result": {}})
+    session.send_event("chat.delta", {"turn_id": "t1", "seq": 1})
+    session.send_event("chat.delta", {"turn_id": "t1", "seq": 2})
+
+    assert len(session.outbox) == 2
+    assert session.dropped_frames == 1
+    frames = session.drain()
+    assert [frame["id"] for frame in frames if "ok" in frame] == ["r-1"]
+    events = _events(frames)
+    assert [event["event"]["seq"] for event in events] == [2]
+
+
+def test_session_outbox_zero_disables_bound() -> None:
+    server = _server(limits=Limits(max_outbox=0))
+    session = server.new_session(loopback=True)
+    asyncio.run(server.process(session, _hello()))
+    session.drain()
+
+    for index in range(3):
+        session.send_event("chat.delta", {"seq": index})
+    assert len(session.outbox) == 3
+    assert session.dropped_frames == 0
+
+
+def test_close_session_drops_owned_cancellers() -> None:
+    server = _server()
+    owner = server.new_session(loopback=True)
+    asyncio.run(server.process(owner, _hello()))
+    calls: list[str] = []
+    server.register_canceller(
+        "r-9", lambda: calls.append("hit") or True, session=owner
+    )
+
+    server.close_session(owner)
+    assert server.cancel("r-9") is False
+    assert calls == []
+
+
+def test_unregister_canceller_removes_callback() -> None:
+    server = _server()
+    calls: list[str] = []
+    server.register_canceller("r-10", lambda: calls.append("hit") or True)
+    assert server.unregister_canceller("r-10") is True
+    assert server.unregister_canceller("r-10") is False
+    assert server.cancel("r-10") is False
+    assert calls == []
+
+
 def test_max_inflight_returns_rate_limited() -> None:
     async def scenario() -> None:
         server = _server(limits=Limits(max_inflight=1))

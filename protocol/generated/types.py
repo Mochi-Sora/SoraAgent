@@ -119,6 +119,7 @@ class Limits(TypedDict, total=False):
     max_inflight: int
     replay_window: int
     hello_timeout_ms: int
+    max_outbox: int
 
 class PairingApprovedEvent(TypedDict, total=False):
     # required: device_token

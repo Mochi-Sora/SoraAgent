@@ -7,7 +7,7 @@
 <p align="center"><strong>The self-hosted agent runtime that stays small, explicit, and yours.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/Mochi-Sora/SoraAgent/releases"><img src="https://img.shields.io/badge/version-0.5.8-1f6feb" alt="Version 0.5.8"></a>
+  <a href="https://github.com/Mochi-Sora/SoraAgent/releases"><img src="https://img.shields.io/badge/version-0.5.9-1f6feb" alt="Version 0.5.9"></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.11%2B-3776ab" alt="Python 3.11+"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-2ea44f" alt="AGPL-3.0-only"></a>
   <a href="https://github.com/Mochi-Sora/SoraAgent-Benchmarks"><img src="https://img.shields.io/badge/live%20benchmark%20%C2%B7%200.5.4-90.6%2F100-6f42c1" alt="Live benchmark 90.6/100 on SoraAgent 0.5.4"></a>
@@ -157,13 +157,13 @@ No model key yet? Choose the offline mock provider in setup and try the full loo
 **macOS / Linux**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.8/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.9/install.sh | bash
 ```
 
 **Windows (PowerShell)**
 
 ```powershell
-irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.8/install.ps1 | iex
+irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.9/install.ps1 | iex
 ```
 
 Windows PowerShell 5.1 or newer; installs per-user. The macOS/Linux installer
@@ -172,8 +172,8 @@ missing with the system package manager: apt, dnf/yum, pacman, zypper, apk, or
 brew. The Windows installer checks for Python **3.11+** and uses winget when it
 is missing. On macOS/Linux the installer installs versioned Python packages when
 available (including matching pip/venv packages) and falls back to a standalone
-Python build through `uv` when the system repositories do not ship Python 3.11+;
-re-runs reuse that managed runtime. Windows also bootstraps `pip` with
+Python build through a pinned, SHA-256-verified `uv` release when the system
+repositories do not ship Python 3.11+; re-runs reuse that managed runtime. Windows also bootstraps `pip` with
 `ensurepip` when the interpreter lacks it. Pass
 `--no-deps` (`-NoDeps`) or set `SORA_NO_DEPS=1` to manage prerequisites
 yourself. The installer then downloads the latest
@@ -188,7 +188,7 @@ SoraDesk can be used alongside Telegram or any other channel. Pass `--with-bridg
 `SORA_BRIDGE=install|skip`) to pre-answer the bridge prompt, for example:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.8/install.sh \
+curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.9/install.sh \
   | bash -s -- --mode recommended --with-bridge
 ```
 
@@ -220,28 +220,28 @@ Common options:
 
 ```bash
 # Install and start Recommended Setup (everything on)
-curl -fsSL .../v0.5.8/install.sh | bash -s -- --mode recommended
+curl -fsSL .../v0.5.9/install.sh | bash -s -- --mode recommended
 
 # Install and start Advanced Setup (optional subsystems off)
-curl -fsSL .../v0.5.8/install.sh | bash -s -- --mode advanced
+curl -fsSL .../v0.5.9/install.sh | bash -s -- --mode advanced
 
 # Install only; run `sora setup` yourself later
-curl -fsSL .../v0.5.8/install.sh | bash -s -- --no-setup
+curl -fsSL .../v0.5.9/install.sh | bash -s -- --no-setup
 
 # Do not touch system packages; fail if a prerequisite is missing
-curl -fsSL .../v0.5.8/install.sh | bash -s -- --no-deps
+curl -fsSL .../v0.5.9/install.sh | bash -s -- --no-deps
 
 # Core package only (no optional extras; no `sora` wizard)
-curl -fsSL .../v0.5.8/install.sh | SORA_EXTRAS=none bash
+curl -fsSL .../v0.5.9/install.sh | SORA_EXTRAS=none bash
 
 # Select a branch or release tag (the v prefix is optional)
-curl -fsSL .../v0.5.8/install.sh | bash -s -- --version main
+curl -fsSL .../v0.5.9/install.sh | bash -s -- --version main
 
 # Install from a local checkout
 ./install.sh --source .
 
 # Uninstall (add --purge to delete ~/.sora_agent data as well)
-curl -fsSL .../v0.5.8/install.sh | bash -s -- --uninstall
+curl -fsSL .../v0.5.9/install.sh | bash -s -- --uninstall
 ```
 
 On Windows, set options through environment variables before `irm ... | iex`
@@ -249,8 +249,8 @@ On Windows, set options through environment variables before `irm ... | iex`
 parameters:
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.8/install.ps1))) -Mode recommended
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.8/install.ps1))) -Version main -NoSetup
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.9/install.ps1))) -Mode recommended
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.9/install.ps1))) -Version main -NoSetup
 ```
 
 | Option | Environment variable | Default |
@@ -565,7 +565,7 @@ The layers are intentionally separable:
 | Judge | `sora_agent/judge.py` | Optional sampled, calibrated, advisory trajectory judge. |
 | Channels | `sora_agent/channels/` | Buses, manager, chat handler, sessions, approvals, ten transports, plugin discovery. |
 | Memory | `sora_agent/memory/` | Daily verbatim store, CortexDB client/sidecar, recall, dreaming, backups. |
-| Model-facing extras | `clock.py`, `calendar.py`, `identity*.py`, `state*.py` | Time, schedule, persona/profile, conversation state. |
+| Model-facing extras | `clock.py`, `calendar.py`, `identity/`, `state*.py` | Time, schedule, persona/profile, conversation state. |
 | Ancillary | `isolation.py`, `rag.py` | Process-isolated tool calls; a minimal retriever protocol. |
 
 ### `Agent` options
@@ -1570,7 +1570,8 @@ sora-gateway --channel discord
 **Platform notes.** Discord needs the Message Content intent enabled for the
 bot. Slack uses Socket Mode, so no public URL is required. WhatsApp is the
 Cloud API (not WhatsApp Web); Meta must be able to reach the webhook endpoint.
-Teams and Google Chat verify RS256 webhook tokens against the platform's JWKS.
+Teams and Google Chat verify RS256 webhook tokens against the platform's JWKS
+and require an `exp` claim.
 Matrix supports unencrypted rooms only. Signal and iMessage depend on their
 external daemons being reachable. Webhook channels bind to `127.0.0.1` by
 default; set `SORA_<CHANNEL>_WEBHOOK_HOST=0.0.0.0` only behind a TLS-terminating
@@ -2003,14 +2004,24 @@ SoraAgent/
     ├── state.py                # conversation state document: store, monitor, protocol
     ├── state_provider.py       # StatefulProvider adapter
     ├── state_machine.py        # PO exception-handling state machine
-    ├── identity.py             # USER.md/SOUL.md storage, validation, memory firewall
+    ├── identity/               # USER.md/SOUL.md storage, validation, memory firewall
+    │   ├── config.py           # limits, validation helpers, shared constants
+    │   ├── monitor.py          # drift monitoring and streaming edit extraction
+    │   └── store.py            # persistent store and default_identity
     ├── identity_provider.py    # identity prompt injection + edit handling
     ├── untrusted.py            # random-boundary framing for untrusted content
     ├── audit.py                # append-only audit log for automatic edits
     ├── rag.py                  # minimal Retriever protocol + in-memory stub
     ├── cli/                    # the sora command
     │   ├── main.py             # Typer app: setup, chat, gateway, config, doctor
-    │   ├── setup.py            # Recommended and Advanced wizards
+    │   ├── setup/              # Recommended and Advanced wizards
+    │   │   ├── __init__.py     # wizard flows and orchestration
+    │   │   ├── bridge.py       # SoraDesk bridge install/start helpers
+    │   │   ├── channels.py     # channel credential prompts
+    │   │   ├── providers.py    # model provider setup
+    │   │   ├── review.py       # review screens and labels
+    │   │   ├── sections.py     # subsystem setup sections
+    │   │   └── validation.py   # input validators and numeric prompts
     │   ├── chat.py             # local REPL, one-shot run, stream renderer
     │   ├── doctor.py           # read-only health and safety check
     │   ├── ui.py               # Rich palette, panels, and tables
@@ -2028,8 +2039,10 @@ SoraAgent/
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[openai,memory,cli,files,dev]"
 
-pytest                          # 888 tests
+pytest                          # full test suite
 pyright                         # static checks, standard mode (Python 3.11; install separately)
+shellcheck install.sh           # shell installer lint
+python dev/check_versions.py    # version/spec metadata consistency
 ```
 
 Notes for contributors:
@@ -2045,6 +2058,18 @@ Notes for contributors:
   verdict into a tool call.
 - Prefer standard library solutions; the core package has zero dependencies and
   the memory core, state core, and calendar are stdlib-only by design.
+
+Release checklist:
+
+1. Bump `pyproject.toml` and `sora_agent/__init__.py`; update README version
+   badges and install URLs; rename `[Unreleased]` in `CHANGELOG.md` to the
+   release version and date; bump the protocol spec revision in
+   `docs/protocol/v2.md` and `docs/protocol/README.md` when the spec changed.
+2. Run `python dev/check_versions.py`, `ruff check .`, `pyright`,
+   `python -m pytest -q`, `bash -n install.sh`, and `shellcheck install.sh`.
+3. Commit, tag `vX.Y.Z`, and publish the GitHub release from the tag.
+4. Update `SoraOS` (`packages/sora-agent/PKGBUILD` version and sha256), sync the
+   `SoraOfficialWebsite` mirrors/roadmap/install URLs, and update `Docs/`.
 
 ## SoraPlatform
 

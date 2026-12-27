@@ -78,6 +78,7 @@ fn main() {
             max_inflight: 8,
             replay_window: Some(256),
             hello_timeout_ms: Some(10_000),
+            max_outbox: Some(1024),
         },
         auth: AuthInfo {
             paired: true,

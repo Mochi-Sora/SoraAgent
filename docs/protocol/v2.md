@@ -2,8 +2,8 @@
 
 | Field | Value |
 |---|---|
-| Status | 2.2.1 — Published 2026-12-27 |
-| Version | 2.2.1 |
+| Status | 2.2.2 — Published 2026-12-27 |
+| Version | 2.2.2 |
 | Owner | SoraAgent |
 | Canonical location | This document (`sora_agent/docs/protocol/v2.md`) |
 | Supersedes | SoraDesk ⇄ SoraAgent bridge protocol v1 (frozen) |
@@ -35,6 +35,13 @@
 > and `media.upload` require `chat`, while `chat.history`, `calendar.list`, and
 > `media.fetch` require `chat:read`; invalid `chat.history` `limit`/`before`
 > values return `core.bad_request`. No wire shape changes; the frame version
+> remains `2`.
+>
+> **2.2.2 (SoraAgent 0.5.9):** documents pairing-challenge lifetime: a
+> repeated `core.hello` reuses a live pending challenge, servers expire and
+> bound pending challenges, and closing a session releases its pending code.
+> Adds the `max_outbox` limit and defines the per-connection outbox overflow
+> policy (oldest queued event frames are dropped first). The frame version
 > remains `2`.
 
 ---
@@ -197,7 +204,7 @@ Result:
   "id": "h-1",
   "ok": true,
   "result": {
-    "server": {"name": "SoraAgent", "version": "0.5.8", "adapter": "sora-desktop", "adapter_version": "0.3.4"},
+    "server": {"name": "SoraAgent", "version": "0.5.9", "adapter": "sora-desktop", "adapter_version": "0.3.4"},
     "protocol": 2,
     "namespaces": ["core", "chat", "memory", "calendar", "media", "specialists", "events"],
     "capabilities": ["chat.streaming", "chat.history", "specialists", "core.update"],
@@ -221,6 +228,14 @@ Rules:
 - Loopback trust MAY be configured; it still produces scopes.
 - A missing, unknown, or revoked token yields `auth.paired: false` plus a pairing
   object and a `reason` of `missing`, `unknown`, or `revoked`.
+- A repeated `core.hello` on the same connection while its pairing challenge is
+  still live SHOULD reuse that challenge and return the same `pairing` object
+  instead of issuing a new code.
+- Pending pairing challenges MUST expire after their TTL. Servers SHOULD bound
+  the number of pending challenges they retain and MAY drop the oldest pending
+  challenge when the bound is reached.
+- Closing a connection with an unapproved pending challenge releases that
+  challenge; a later `core.hello` requests a new code.
 - After approval the server emits `core.pairing.approved`; the client re-sends
   `core.hello` with the new token.
 - A token revoked while connected produces `core.unauthorized` and MAY close `4401`.
@@ -585,6 +600,7 @@ and rotation remain open.
 | `max_inflight` | Maximum concurrent requests |
 | `replay_window` | Number of events retained for resume |
 | `hello_timeout_ms` | Time allowed for `core.hello` |
+| `max_outbox` | Maximum queued outbound frames per connection |
 
 - Limits are advertised in `core.hello` and enforced by the server and its
   transports.
@@ -599,7 +615,13 @@ and rotation remain open.
 - `replay_window` bounds the per-session events retained by `core.resume`; the
   server replay store also expires idle sessions and caps the number of
   retained sessions.
-- Backpressure and per-stream flow control are an **open item**.
+- `max_outbox` bounds frames waiting to be written on a connection. When the
+  outbox is full the server drops the oldest queued event frame (response
+  frames are preferred); dropped events remain in the replay window and can be
+  recovered with `core.resume` or `events.replay`. A value of `0` disables the
+  bound.
+- Per-stream flow control (bounded queues with explicit backpressure
+  signalling) remains an **open item**.
 
 ---
 
@@ -647,7 +669,9 @@ Spec revisions: 2.0.0 published 2026-12-10 with SoraAgent 0.4.3; 2.1.0 published
 0.5.7 (single-session history file at `~/.sora_agent/session/history.json`,
 `sessions` namespace removed); 2.2.1 published 2026-12-27 with SoraAgent 0.5.8
 (scope enforcement clarified for `specialists.*`, `calendar.*`, and `media.*`;
-`chat.history` invalid-parameter errors documented as `core.bad_request`).
+`chat.history` invalid-parameter errors documented as `core.bad_request`);
+2.2.2 published 2026-12-27 with SoraAgent 0.5.9 (pairing challenge
+reuse/expiry/bounds and the `max_outbox` limit).
 
 ---
 

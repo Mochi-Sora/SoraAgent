@@ -116,6 +116,7 @@ export interface Limits {
   max_inflight: number;
   replay_window?: number;
   hello_timeout_ms?: number;
+  max_outbox?: number;
 }
 
 export interface PairingApprovedEvent {

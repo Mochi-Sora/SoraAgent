@@ -395,6 +395,7 @@ has_managed_python() {
         fi
         if [ -d "$INSTALL_DIR/python" ]; then
             for version in python3.14 python3.13 python3.12 python3.11 python3 python; do
+                # shellcheck disable=SC2140  # intentional: quoted prefix, glob, quoted suffix
                 for candidate in "$INSTALL_DIR/python"/bin/"$version" "$INSTALL_DIR/python"/*/bin/"$version"; do
                     [ -x "$candidate" ] || continue
                     if "$candidate" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
@@ -514,14 +515,14 @@ install_python_from_pm() {
             pkg_refresh || true
             for base in python3.14 python3.13 python3.12 python3.11; do
                 pkg_available "$base" || continue
-                packages="$base"
+                packages=("$base")
                 if pkg_available "${base}-venv"; then
-                    packages="$packages ${base}-venv"
+                    packages+=("${base}-venv")
                 fi
                 if pkg_available "${base}-pip"; then
-                    packages="$packages ${base}-pip"
+                    packages+=("${base}-pip")
                 fi
-                pkg_install $packages && return 0
+                pkg_install "${packages[@]}" && return 0
             done
             pkg_install python3 python3-venv python3-pip
             ;;
@@ -530,14 +531,14 @@ install_python_from_pm() {
             # AppStream package such as python3.12 when it is available.
             for base in python3.14 python3.13 python3.12 python3.11; do
                 pkg_available "$base" || continue
-                packages="$base"
+                packages=("$base")
                 if pkg_available "${base}-venv"; then
-                    packages="$packages ${base}-venv"
+                    packages+=("${base}-venv")
                 fi
                 if pkg_available "${base}-pip"; then
-                    packages="$packages ${base}-pip"
+                    packages+=("${base}-pip")
                 fi
-                pkg_install $packages && return 0
+                pkg_install "${packages[@]}" && return 0
             done
             return 1
             ;;
@@ -564,6 +565,70 @@ install_python_from_pm() {
 # Last resort for distributions whose repositories do not ship Python 3.11+
 # (for example Ubuntu 22.04 or older). uv downloads a self-contained CPython
 # build and keeps it under the install root so uninstall removes it too.
+#
+# The uv binary is fetched from a pinned GitHub release and its archive is
+# verified against the embedded SHA-256 before being unpacked. Update
+# UV_RELEASE and every UV_SHA256_* value together when bumping uv.
+UV_RELEASE="0.14.0"
+UV_SHA256_X86_64_APPLE_DARWIN="07fdb9ee2c47f75a690aa112499a47795d16f4d4c6003e1fb039d129a7f75f45"
+UV_SHA256_AARCH64_APPLE_DARWIN="9f29a3f22aff771cb5695eb5e3f77e359177e6d09ea0278b0aa3928ec6b63fb1"
+UV_SHA256_X86_64_LINUX_GNU="5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9"
+UV_SHA256_AARCH64_LINUX_GNU="8c02faed8eca1fba99194a9ee56c4795ff78d894bb28559cc2898257d7a88fef"
+UV_SHA256_X86_64_LINUX_MUSL="faea6f7a44be208b108a0356a889cad02491e558920276c8622cf8c9d2caca08"
+UV_SHA256_AARCH64_LINUX_MUSL="b2e6fd5c9810c7a510850c23d53b673c46c38cbdf88c20c20a4e2f2fcc6c699c"
+
+sha256_file() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | awk '{print $1}'
+    elif command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "$1" | awk '{print $1}'
+    elif command -v openssl >/dev/null 2>&1; then
+        openssl dgst -sha256 "$1" | awk '{print $NF}'
+    else
+        return 1
+    fi
+}
+
+uv_target() {
+    uv_system=$(uname -s 2>/dev/null || true)
+    uv_machine=$(uname -m 2>/dev/null || true)
+    case "$uv_machine" in
+        x86_64|amd64) uv_machine="x86_64" ;;
+        arm64|aarch64) uv_machine="aarch64" ;;
+        *) return 1 ;;
+    esac
+    case "$uv_system" in
+        Darwin)
+            printf '%s-apple-darwin\n' "$uv_machine"
+            ;;
+        Linux)
+            uv_libc="gnu"
+            if [ -e /lib/ld-musl-x86_64.so.1 ] || [ -e /lib/ld-musl-aarch64.so.1 ]; then
+                uv_libc="musl"
+            elif command -v ldd >/dev/null 2>&1; then
+                uv_ldd="$(ldd --version 2>&1 || true)"
+                case "$uv_ldd" in
+                    *[Mm][Uu][Ss][Ll]*) uv_libc="musl" ;;
+                esac
+            fi
+            printf '%s-unknown-linux-%s\n' "$uv_machine" "$uv_libc"
+            ;;
+        *) return 1 ;;
+    esac
+}
+
+uv_expected_sha256() {
+    case "$1" in
+        x86_64-apple-darwin) printf '%s\n' "$UV_SHA256_X86_64_APPLE_DARWIN" ;;
+        aarch64-apple-darwin) printf '%s\n' "$UV_SHA256_AARCH64_APPLE_DARWIN" ;;
+        x86_64-unknown-linux-gnu) printf '%s\n' "$UV_SHA256_X86_64_LINUX_GNU" ;;
+        aarch64-unknown-linux-gnu) printf '%s\n' "$UV_SHA256_AARCH64_LINUX_GNU" ;;
+        x86_64-unknown-linux-musl) printf '%s\n' "$UV_SHA256_X86_64_LINUX_MUSL" ;;
+        aarch64-unknown-linux-musl) printf '%s\n' "$UV_SHA256_AARCH64_LINUX_MUSL" ;;
+        *) return 1 ;;
+    esac
+}
+
 install_python_standalone() {
     if [ -n "$PYTHON_BIN" ]; then
         return 0
@@ -577,30 +642,62 @@ install_python_standalone() {
     mkdir -p "$uv_dir" "$standalone_dir" || return 1
     : > "$INSTALL_DIR/.sora-agent-runtime" || return 1
 
-    uv_installer="$(mktemp "${TMPDIR:-/tmp}/sora-agent-uv.XXXXXX")" || return 1
-    uv_log="$(mktemp "${TMPDIR:-/tmp}/sora-agent-uv-log.XXXXXX")" || {
-        rm -f "$uv_installer"
-        return 1
-    }
-
     if [ ! -x "$uv_bin" ]; then
-        if ! download "https://astral.sh/uv/install.sh" "$uv_installer"; then
-            rm -f "$uv_installer" "$uv_log"
+        uv_platform="$(uv_target || true)"
+        if [ -z "$uv_platform" ]; then
+            warn "uv does not publish a build for this platform"
             return 1
         fi
-        if ! UV_UNMANAGED_INSTALL="$uv_dir" sh "$uv_installer" >"$uv_log" 2>&1; then
-            cat "$uv_log" >&2
-            rm -f "$uv_installer" "$uv_log"
+        uv_expected="$(uv_expected_sha256 "$uv_platform" || true)"
+        if [ -z "$uv_expected" ]; then
+            warn "no pinned uv checksum for $uv_platform"
             return 1
         fi
+        if ! command -v sha256sum >/dev/null 2>&1 \
+            && ! command -v shasum >/dev/null 2>&1 \
+            && ! command -v openssl >/dev/null 2>&1; then
+            warn "no SHA-256 tool (sha256sum, shasum, or openssl) is available to verify the uv download"
+            return 1
+        fi
+        uv_work="$(mktemp -d "${TMPDIR:-/tmp}/sora-agent-uv.XXXXXX")" || return 1
+        uv_archive="$uv_work/uv-$uv_platform.tar.gz"
+        uv_extract_log="$uv_work/extract.log"
+        if ! download "https://github.com/astral-sh/uv/releases/download/$UV_RELEASE/uv-$uv_platform.tar.gz" "$uv_archive"; then
+            rm -rf "$uv_work"
+            return 1
+        fi
+        uv_actual="$(sha256_file "$uv_archive" 2>/dev/null || true)"
+        if [ "$uv_actual" != "$uv_expected" ]; then
+            warn "uv download checksum mismatch for uv-$uv_platform.tar.gz"
+            rm -rf "$uv_work"
+            return 1
+        fi
+        if ! tar -xzf "$uv_archive" -C "$uv_work" "uv-$uv_platform/uv" >"$uv_extract_log" 2>&1; then
+            cat "$uv_extract_log" >&2
+            rm -rf "$uv_work"
+            return 1
+        fi
+        uv_unpacked="$uv_work/uv-$uv_platform/uv"
+        if [ ! -f "$uv_unpacked" ]; then
+            warn "uv archive did not contain the uv binary"
+            rm -rf "$uv_work"
+            return 1
+        fi
+        if ! cp "$uv_unpacked" "$uv_bin.tmp" \
+            || ! chmod 755 "$uv_bin.tmp" \
+            || ! mv -f "$uv_bin.tmp" "$uv_bin"; then
+            rm -f "$uv_bin.tmp"
+            rm -rf "$uv_work"
+            return 1
+        fi
+        rm -rf "$uv_work"
     fi
-    rm -f "$uv_installer"
     if [ ! -x "$uv_bin" ]; then
         warn "uv was not installed at $uv_bin"
-        rm -f "$uv_log"
         return 1
     fi
 
+    uv_log="$(mktemp "${TMPDIR:-/tmp}/sora-agent-uv-log.XXXXXX")" || return 1
     if ! UV_PYTHON_INSTALL_DIR="$standalone_dir" "$uv_bin" python install 3.12 \
         >"$uv_log" 2>&1; then
         cat "$uv_log" >&2
@@ -908,6 +1005,7 @@ case ":$PATH:" in
                 quoted_bin="$(printf '%q' "$BIN_DIR")"
                 {
                     printf '\n# >>> sora-agent >>>\n'
+                    # shellcheck disable=SC2016  # the $PATH reference must stay literal in the profile
                     printf 'export PATH=%s:"$PATH"\n' "$quoted_bin"
                     printf '# <<< sora-agent <<<\n'
                 } >> "$RC_FILE"
@@ -994,6 +1092,7 @@ case ":$PATH:" in
             printf '\n%s was added to %s. Restart your shell (or run: source %s)\n' "$BIN_DIR" "$RC_FILE" "$RC_FILE"
         else
             printf '\nAdd this to your shell profile to use the commands:\n'
+            # shellcheck disable=SC2016  # the $PATH reference must stay literal in the hint
             printf '  export PATH="%s:$PATH"\n' "$BIN_DIR"
         fi
         ;;

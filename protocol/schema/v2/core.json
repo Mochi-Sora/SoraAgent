@@ -61,7 +61,8 @@
         "max_fetch_bytes": {"type": "integer"},
         "max_inflight": {"type": "integer"},
         "replay_window": {"type": "integer"},
-        "hello_timeout_ms": {"type": "integer"}
+        "hello_timeout_ms": {"type": "integer"},
+        "max_outbox": {"type": "integer"}
       },
       "additionalProperties": true
     },

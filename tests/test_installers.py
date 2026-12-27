@@ -125,7 +125,10 @@ def test_installers_install_missing_prerequisites() -> None:
     assert "pkg_available" in shell
     assert "list --available" in shell
     assert "install_python_standalone" in shell
-    assert "https://astral.sh/uv/install.sh" in shell
+    assert "https://astral.sh/uv/install.sh" not in shell
+    assert "https://github.com/astral-sh/uv/releases/download/" in shell
+    assert "uv_expected_sha256" in shell
+    assert "UV_SHA256_X86_64_LINUX_GNU" in shell
 
     assert "Install-Dependencies" in windows
     assert "NoDeps" in windows
@@ -219,6 +222,128 @@ def _shell_function(name: str) -> str:
     start = text.index(f"{name}() {{")
     end = text.index("\n}\n", start) + 3
     return text[start:end]
+
+
+@pytest.mark.skipif(BASH is None, reason="bash is not available")
+def test_standalone_python_download_is_checksum_verified(tmp_path: Path) -> None:
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    _write_stub(
+        bindir / "uname",
+        "#!/bin/sh\n"
+        'case "${1:-}" in\n'
+        "  -s) echo Linux ;;\n"
+        "  -m) echo x86_64 ;;\n"
+        "  *) echo Linux ;;\n"
+        "esac\n",
+    )
+    _write_stub(bindir / "ldd", '#!/bin/sh\necho "ldd (GNU libc) 2.39"\n')
+
+    functions = tmp_path / "functions.sh"
+    functions.write_text(_dependency_functions(), encoding="utf-8")
+    install_dir = tmp_path / "install"
+    harness = tmp_path / "harness.sh"
+    harness.write_text(
+        "set -euo pipefail\n"
+        "info() { printf '  %s\\n' \"$*\"; }\n"
+        "warn() { printf 'warning: %s\\n' \"$*\" >&2; }\n"
+        "die() { printf 'error: %s\\n' \"$*\" >&2; exit 1; }\n"
+        '. "$1/functions.sh"\n'
+        "download() { printf 'not-a-uv-archive' > \"$2\"; return 0; }\n"
+        'INSTALL_DIR="$2"\n'
+        'PYTHON_BIN=""\n'
+        'if install_python_standalone; then printf "ok\\n"; else printf "failed\\n"; fi\n',
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        [BASH or "bash", str(harness), str(tmp_path), str(install_dir)],
+        env={
+            "PATH": f"{bindir}:/usr/bin:/bin",
+            "HOME": str(tmp_path),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "failed"
+    assert "checksum mismatch" in result.stderr
+    assert not (install_dir / "uv" / "uv").exists()
+
+
+@pytest.mark.skipif(BASH is None, reason="bash is not available")
+def test_standalone_python_download_unpacks_verified_uv(tmp_path: Path) -> None:
+    import hashlib
+    import tarfile
+
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    _write_stub(
+        bindir / "uname",
+        "#!/bin/sh\n"
+        'case "${1:-}" in\n'
+        "  -s) echo Linux ;;\n"
+        "  -m) echo x86_64 ;;\n"
+        "  *) echo Linux ;;\n"
+        "esac\n",
+    )
+    _write_stub(bindir / "ldd", '#!/bin/sh\necho "ldd (GNU libc) 2.39"\n')
+
+    fake_python = tmp_path / "fake-python"
+    _write_stub(fake_python, "#!/bin/sh\nexit 0\n")
+    target = "uv-x86_64-unknown-linux-gnu"
+    uv_source = tmp_path / "uv-stub"
+    _write_stub(
+        uv_source,
+        "#!/bin/sh\n"
+        'if [ "${1:-}" = "python" ] && [ "${2:-}" = "install" ]; then exit 0; fi\n'
+        'if [ "${1:-}" = "python" ] && [ "${2:-}" = "find" ]; then\n'
+        "  printf '%s\\n' \"$FAKE_UV_PYTHON\"\n"
+        "  exit 0\n"
+        "fi\n"
+        "exit 1\n",
+    )
+    archive = tmp_path / "uv-archive.tar.gz"
+    with tarfile.open(archive, "w:gz") as bundle:
+        bundle.add(uv_source, arcname=f"{target}/uv")
+    archive_sha = hashlib.sha256(archive.read_bytes()).hexdigest()
+
+    functions = tmp_path / "functions.sh"
+    functions.write_text(_dependency_functions(), encoding="utf-8")
+    install_dir = tmp_path / "install"
+    harness = tmp_path / "harness.sh"
+    harness.write_text(
+        "set -euo pipefail\n"
+        "info() { printf '  %s\\n' \"$*\"; }\n"
+        "warn() { printf 'warning: %s\\n' \"$*\" >&2; }\n"
+        "die() { printf 'error: %s\\n' \"$*\" >&2; exit 1; }\n"
+        '. "$1/functions.sh"\n'
+        'download() { cp "$FAKE_UV_ARCHIVE" "$2"; return 0; }\n'
+        'uv_expected_sha256() { printf "%s\\n" "$FAKE_UV_SHA"; }\n'
+        'INSTALL_DIR="$2"\n'
+        'PYTHON_BIN=""\n'
+        'if install_python_standalone; then printf "%s\\n" "$PYTHON_BIN"; else printf "failed\\n"; fi\n',
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        [BASH or "bash", str(harness), str(tmp_path), str(install_dir)],
+        env={
+            "PATH": f"{bindir}:/usr/bin:/bin",
+            "HOME": str(tmp_path),
+            "FAKE_UV_ARCHIVE": str(archive),
+            "FAKE_UV_SHA": archive_sha,
+            "FAKE_UV_PYTHON": str(fake_python),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == str(fake_python)
+    assert (install_dir / "uv" / "uv").is_file()
+    assert (install_dir / ".sora-agent-runtime").is_file()
 
 
 def _write_stub(path: Path, body: str = "#!/bin/sh\nexit 1\n") -> None:

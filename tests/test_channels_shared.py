@@ -412,7 +412,18 @@ def test_validate_claims_rejects_expired_and_future_tokens():
         )
     with pytest.raises(JwtError):
         _validate_claims(
-            {"nbf": 300},
+            {"nbf": 300, "exp": 1_000},
+            audience=None,
+            issuer=None,
+            now=200,
+            leeway=0,
+        )
+
+
+def test_validate_claims_requires_exp():
+    with pytest.raises(JwtError, match="exp"):
+        _validate_claims(
+            {"nbf": 0},
             audience=None,
             issuer=None,
             now=200,

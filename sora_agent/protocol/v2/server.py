@@ -88,6 +88,7 @@ class Limits:
     max_inflight: int = 8
     replay_window: int = 256
     hello_timeout_ms: int = 10_000
+    max_outbox: int = 1024
 
     def to_dict(self) -> dict[str, int]:
         data = {
@@ -96,6 +97,7 @@ class Limits:
             "max_inflight": self.max_inflight,
             "replay_window": self.replay_window,
             "hello_timeout_ms": self.hello_timeout_ms,
+            "max_outbox": self.max_outbox,
         }
         if self.max_fetch_bytes is not None:
             data["max_fetch_bytes"] = self.max_fetch_bytes
@@ -333,6 +335,7 @@ class Session:
     close_code: int | None = None
     inflight: int = 0
     outbox: list[dict[str, Any]] = field(default_factory=list)
+    dropped_frames: int = 0
     limits: Limits = field(default_factory=lambda: Limits())
     wakeup: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
     flush_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
@@ -360,7 +363,21 @@ class Session:
         return self._seq
 
     def send(self, frame: Mapping[str, Any]) -> None:
-        self.outbox.append(dict(frame))
+        self._enqueue(dict(frame))
+
+    def _enqueue(self, frame: dict[str, Any]) -> None:
+        limit = int(self.limits.max_outbox)
+        if limit > 0 and len(self.outbox) >= limit:
+            # Prefer dropping the oldest queued event; response frames are
+            # drained synchronously by ``process`` and should not be lost.
+            self.dropped_frames += 1
+            for index, queued in enumerate(self.outbox):
+                if "ok" not in queued:
+                    del self.outbox[index]
+                    break
+            else:
+                del self.outbox[0]
+        self.outbox.append(frame)
 
     def send_event(
         self,
@@ -377,7 +394,7 @@ class Session:
             topic=topic,
             event_seq=event_seq,
         )
-        self.outbox.append(frame)
+        self._enqueue(frame)
         if self._replay_store is not None:
             self._replay_store.record(
                 self.id,
@@ -499,6 +516,10 @@ class ProtocolServer:
             session_id=owner_session,
             principal=owner_principal,
         )
+
+    def unregister_canceller(self, request_id: str) -> bool:
+        """Remove a canceller once its request or turn has finished."""
+        return self._cancellers.pop(request_id, None) is not None
 
     def cancel(self, request_id: str, session: Session | None = None) -> bool:
         """Cancel a registered request or turn.
@@ -644,6 +665,17 @@ class ProtocolServer:
     def close_session(self, session: Session) -> None:
         self._sessions.discard(session)
         self._events.drop_session(session)
+        pending_code = session.pending_code
+        if pending_code:
+            session.pending_code = None
+            self.tokens.deny(pending_code)
+        stale = [
+            request_id
+            for request_id, entry in self._cancellers.items()
+            if entry.session_id == session.id
+        ]
+        for request_id in stale:
+            self._cancellers.pop(request_id, None)
 
     # -- pairing --------------------------------------------------------------
 
@@ -886,11 +918,21 @@ class ProtocolServer:
                 record = self.tokens.issue(f"loopback:{session.remote}", cap)
 
         if record is None:
-            challenge = self.tokens.request_pairing(
-                str(session.client.get("name") or "unknown"),
-                (DEFAULT_PAIRING_SCOPES & cap) or cap,
+            existing = (
+                self.tokens.pending(session.pending_code)
+                if session.pending_code
+                else None
             )
-            session.pending_code = challenge.code
+            if existing is not None:
+                # Reuse the live challenge so repeated hellos do not orphan
+                # pending pairing codes in the token store.
+                challenge = existing
+            else:
+                challenge = self.tokens.request_pairing(
+                    str(session.client.get("name") or "unknown"),
+                    (DEFAULT_PAIRING_SCOPES & cap) or cap,
+                )
+                session.pending_code = challenge.code
             session.authenticated = False
             session.token = None
             session.principal = None
@@ -898,7 +940,9 @@ class ProtocolServer:
             pairing = {"code": challenge.code, "expires_at": challenge.expires_at}
             reason = reason or "missing"
         else:
-            session.pending_code = None
+            if session.pending_code:
+                self.tokens.deny(session.pending_code)
+                session.pending_code = None
             session.authenticated = True
             session.token = record
             session.scopes = record.scopes

@@ -46,6 +46,7 @@ from sora_agent.protocol.v2 import (
     request_frame,
     success_response,
 )
+from sora_agent.protocol.v2.auth import PAIRING_TTL_MS
 from sora_agent.protocol.v2.transports.stdio import serve_stdio
 from sora_agent.protocol.v2.transports.unix import serve_unix
 from sora_agent.protocol.v2.transports.websocket import serve_websocket
@@ -202,6 +203,24 @@ def test_pairing_store() -> None:
     assert not store.deny("missing")
 
 
+def test_pairing_store_prunes_and_bounds_pending() -> None:
+    clock = [1_000]
+    store = TokenStore(now=lambda: clock[0], max_pending=2)
+    first = store.request_pairing("one", {SCOPE_CHAT})
+    second = store.request_pairing("two", {SCOPE_CHAT})
+    assert store.pending_count() == 2
+
+    third = store.request_pairing("three", {SCOPE_CHAT})
+    assert store.pending(first.code) is None
+    assert store.pending(second.code) is not None
+    assert store.pending(third.code) is not None
+    assert store.pending_count() == 2
+
+    clock[0] += PAIRING_TTL_MS + 1
+    assert store.prune_expired() == 2
+    assert store.pending_count() == 0
+
+
 # -- server lifecycle ---------------------------------------------------------
 
 
@@ -290,6 +309,55 @@ def test_pairing_flow() -> None:
     )
     assert accepted.ok
     assert accepted.result == {"accepted": True}
+
+
+def test_repeated_hello_reuses_pending_pairing() -> None:
+    store = TokenStore(now=lambda: 1_000)
+    server = _server(trust_loopback=False, token_store=store)
+    session = server.new_session(loopback=False)
+
+    first = _response(asyncio.run(server.process(session, _hello())))
+    code = (first.result or {})["auth"]["pairing"]["code"]
+    second = _response(
+        asyncio.run(server.process(session, _hello(request_id="h-2")))
+    )
+    assert (second.result or {})["auth"]["pairing"]["code"] == code
+    assert store.pending_count() == 1
+
+
+def test_pairing_challenge_expires_and_is_replaced() -> None:
+    clock = [1_000]
+    store = TokenStore(now=lambda: clock[0])
+    server = _server(
+        trust_loopback=False,
+        token_store=store,
+        now=lambda: clock[0],
+    )
+    session = server.new_session(loopback=False)
+
+    first = _response(asyncio.run(server.process(session, _hello())))
+    first_code = (first.result or {})["auth"]["pairing"]["code"]
+    clock[0] += PAIRING_TTL_MS + 1
+    second = _response(
+        asyncio.run(server.process(session, _hello(request_id="h-2")))
+    )
+    second_code = (second.result or {})["auth"]["pairing"]["code"]
+    assert second_code != first_code
+    assert store.pending(first_code) is None
+    assert store.pending(second_code) is not None
+
+
+def test_close_session_releases_pending_pairing() -> None:
+    store = TokenStore(now=lambda: 1_000)
+    server = _server(trust_loopback=False, token_store=store)
+    session = server.new_session(loopback=False)
+    response = _response(asyncio.run(server.process(session, _hello())))
+    code = (response.result or {})["auth"]["pairing"]["code"]
+    assert store.pending(code) is not None
+
+    server.close_session(session)
+    assert session.pending_code is None
+    assert store.pending(code) is None
 
 
 def test_scope_enforcement() -> None:

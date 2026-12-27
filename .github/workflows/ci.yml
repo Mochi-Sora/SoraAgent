@@ -22,7 +22,19 @@ jobs:
           python -m pip install -e ".[dev,cli]" ruff
       - name: Lint
         run: ruff check .
+      - name: Type check
+        if: matrix.python-version == '3.12'
+        run: npx --yes pyright@1.1.414
+      - name: Version metadata
+        run: python dev/check_versions.py
       - name: Test
         run: python -m pytest -q
       - name: Installer syntax
         run: bash -n install.sh
+      - name: Shell lint
+        if: matrix.python-version == '3.12'
+        run: |
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y shellcheck
+          fi
+          shellcheck install.sh

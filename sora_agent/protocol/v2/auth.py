@@ -97,8 +97,14 @@ def allows(record: DeviceToken | None, required: frozenset[str] | set[str]) -> b
 class TokenStore:
     """In-memory pairing ledger and token store."""
 
-    def __init__(self, now: Callable[[], int] = now_ms) -> None:
+    def __init__(
+        self,
+        now: Callable[[], int] = now_ms,
+        *,
+        max_pending: int = 64,
+    ) -> None:
         self._now = now
+        self._max_pending = max(1, int(max_pending))
         self._tokens: dict[str, DeviceToken] = {}
         self._pending: dict[str, PairingChallenge] = {}
 
@@ -164,6 +170,23 @@ class TokenStore:
         )
         return True
 
+    def prune_expired(self) -> int:
+        """Remove expired pairing challenges and return how many were dropped."""
+        now = self._now()
+        expired = [
+            code
+            for code, challenge in self._pending.items()
+            if challenge.expires_at <= now
+        ]
+        for code in expired:
+            del self._pending[code]
+        return len(expired)
+
+    def pending_count(self) -> int:
+        """Return the number of live pending pairing challenges."""
+        self.prune_expired()
+        return len(self._pending)
+
     def request_pairing(
         self,
         device: str,
@@ -171,6 +194,14 @@ class TokenStore:
         *,
         ttl_ms: int = PAIRING_TTL_MS,
     ) -> PairingChallenge:
+        self.prune_expired()
+        # Bound the pending table: evict the oldest challenge when full so an
+        # unauthenticated client cannot grow memory with repeated hellos.
+        while len(self._pending) >= self._max_pending:
+            oldest = next(iter(self._pending), None)
+            if oldest is None:
+                break
+            del self._pending[oldest]
         code = self._new_code()
         challenge = PairingChallenge(
             code=code,
@@ -192,6 +223,7 @@ class TokenStore:
         return challenge
 
     def approve(self, code: str) -> DeviceToken:
+        self.prune_expired()
         challenge = self.pending(code)
         if challenge is None:
             raise ProtocolError(ERROR_UNAUTHORIZED, "pairing code is unknown or expired")
