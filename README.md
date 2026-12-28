@@ -533,7 +533,19 @@ instead of opening a browser, `sora logout codex` removes the saved sign-in,
 and `sora doctor` shows the account and token state. Tokens are stored in
 `~/.sora_agent/oauth/codex.json` (mode `0600`, atomic writes; override the
 path with `SORA_CODEX_AUTH_FILE`), refresh automatically, and are never written
-to `config.json` or `secrets.env`. The provider uses the ChatGPT Codex
+to `config.json` or `secrets.env`.
+
+On a remote host such as a VPS, the browser callback cannot reach the remote
+`localhost`. Use `sora login codex --paste`: open the printed URL in a browser
+on your own machine, then paste the full
+`http://localhost:1455/auth/callback?code=...&state=...` URL from the browser's
+address bar back into the terminal (`state` is verified and the code is
+exchanged from the VPS). Alternatively, forward the callback port
+(`ssh -L 1455:127.0.0.1:1455 <host>`) and run `sora login codex --no-browser`
+in that session. The setup wizard asks which method to use and preselects
+paste on a headless Linux host.
+
+The provider uses the ChatGPT Codex
 Responses backend (`https://chatgpt.com/backend-api/codex`) with bearer auth,
 `chatgpt-account-id`, and `originator: codex_cli_rs`, and requires the `openai`
 extra. Its models are `gpt-6.3-astra` (default), `gpt-6.2-astra`, `gpt-6.2-sol`,

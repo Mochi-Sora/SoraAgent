@@ -607,6 +607,45 @@ def _callback_port(port: int | None) -> int:
     return DEFAULT_CALLBACK_PORT
 
 
+def _parse_pasted_callback(text: str, *, expected_state: str) -> str:
+    """Extract the authorization code from a pasted callback URL."""
+    value = str(text or "").strip()
+    if not value:
+        raise CodexAuthError("Codex sign-in cancelled: no callback URL was provided.")
+    if value.startswith(("http://", "https://")):
+        query = urlsplit(value).query
+    elif "?" in value:
+        query = value.split("?", 1)[1]
+    else:
+        query = value.lstrip("?")
+    if not query or "=" not in query:
+        raise CodexAuthError(
+            "The pasted text is not a sign-in callback URL. Paste the full "
+            "URL from your browser's address bar (it starts with "
+            "http://localhost:1455/auth/callback?)."
+        )
+    params = parse_qs(query)
+    error = (params.get("error") or [""])[0]
+    if error:
+        description = (params.get("error_description") or [""])[0]
+        detail = f"{error}: {description}" if description else error
+        raise CodexAuthError(f"Codex sign-in failed: {detail}")
+    state = (params.get("state") or [""])[0]
+    if state != expected_state:
+        if not state:
+            raise CodexAuthError(
+                "The pasted callback URL is missing its state parameter. Paste "
+                "the full URL from your browser's address bar."
+            )
+        raise CodexAuthError("Codex sign-in failed: state mismatch")
+    code = (params.get("code") or [""])[0]
+    if not code:
+        raise CodexAuthError(
+            "Codex sign-in did not return an authorization code."
+        )
+    return code
+
+
 class _CallbackHTTPServer(HTTPServer):
     def __init__(
         self,
@@ -677,69 +716,105 @@ def run_login(
     port: int | None = None,
     wait_timeout: float = 300.0,
     open_browser: bool = True,
+    manual: bool = False,
+    input_fn: Callable[[str], str] | None = None,
     notify: Callable[[str], None] | None = None,
     opener: Callable[..., dict[str, Any]] | None = None,
     exchange_timeout: float = 30.0,
     clock: Callable[[], float] = time.time,
 ) -> CodexTokens:
-    """Run the browser PKCE flow and save the resulting tokens."""
+    """Run the PKCE flow and save the resulting tokens.
+
+    By default a temporary server on ``localhost:1455`` receives the OAuth
+    callback.  ``manual=True`` skips that listener and reads the callback URL
+    from the terminal instead, which works on remote/headless hosts where the
+    browser's ``localhost`` is not this machine.
+    """
     say = notify or (lambda message: print(message))
     token_store = store or CodexTokenStore(opener=opener, clock=clock)
     listen_port = _callback_port(port)
     verifier, challenge = generate_pkce()
     state = secrets.token_urlsafe(24)
-    result: dict[str, str] = {}
-    event = threading.Event()
-    try:
-        # Bind IPv4 loopback; the redirect host stays "localhost" to match the
-        # registered Codex OAuth callback.
-        server = _CallbackHTTPServer(
-            ("127.0.0.1", listen_port), state, result, event
-        )
-    except OSError as exc:
-        raise CodexAuthError(
-            f"cannot listen on localhost:{listen_port} for the Codex sign-in "
-            f"callback ({exc}). Close any other sign-in window and try again."
-        ) from exc
-    actual_port = int(server.server_address[1])
-    redirect_uri = f"http://localhost:{actual_port}{OAUTH_CALLBACK_PATH}"
+    redirect_uri = f"http://localhost:{listen_port}{OAUTH_CALLBACK_PATH}"
     url = build_authorize_url(
         code_challenge=challenge, state=state, redirect_uri=redirect_uri
     )
-    thread = threading.Thread(
-        target=server.serve_forever,
-        kwargs={"poll_interval": 0.1},
-        daemon=True,
-    )
-    thread.start()
-    try:
+    if manual:
         say("Open this URL in your browser to sign in with ChatGPT/Codex:")
         say(url)
-        if open_browser:
-            try:
-                opened = webbrowser.open(url)
-            except Exception:  # noqa: BLE001 - headless environments
-                opened = False
-            if not opened:
-                say("Browser launch failed; copy the URL above into a browser.")
-        if not event.wait(wait_timeout):
-            raise CodexAuthError(
-                "Codex sign-in timed out. Run `sora login codex` again."
-            )
-    except KeyboardInterrupt:
-        raise CodexAuthError("Codex sign-in cancelled.") from None
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=2)
-    error = result.get("error")
-    if error:
-        raise CodexAuthError(f"Codex sign-in failed: {error}")
-    code = result.get("code")
-    if not code:
-        raise CodexAuthError(
-            "Codex sign-in did not return an authorization code."
+        say(
+            "After you approve, the browser will try to open the localhost "
+            "callback address and may show a connection error. Copy the full "
+            "URL from the address bar and paste it here."
         )
+        reader = input_fn or input
+        try:
+            pasted = reader("Callback URL: ")
+        except EOFError:
+            raise CodexAuthError(
+                "Codex sign-in cancelled: no callback URL was provided."
+            ) from None
+        except KeyboardInterrupt:
+            raise CodexAuthError("Codex sign-in cancelled.") from None
+        code = _parse_pasted_callback(pasted, expected_state=state)
+    else:
+        result: dict[str, str] = {}
+        event = threading.Event()
+        try:
+            # Bind IPv4 loopback; the redirect host stays "localhost" to match
+            # the registered Codex OAuth callback.
+            server = _CallbackHTTPServer(
+                ("127.0.0.1", listen_port), state, result, event
+            )
+        except OSError as exc:
+            raise CodexAuthError(
+                f"cannot listen on localhost:{listen_port} for the Codex sign-in "
+                f"callback ({exc}). Close any other sign-in window and try again, "
+                "or rerun with `sora login codex --paste`."
+            ) from exc
+        actual_port = int(server.server_address[1])
+        redirect_uri = f"http://localhost:{actual_port}{OAUTH_CALLBACK_PATH}"
+        url = build_authorize_url(
+            code_challenge=challenge, state=state, redirect_uri=redirect_uri
+        )
+        thread = threading.Thread(
+            target=server.serve_forever,
+            kwargs={"poll_interval": 0.1},
+            daemon=True,
+        )
+        thread.start()
+        try:
+            say("Open this URL in your browser to sign in with ChatGPT/Codex:")
+            say(url)
+            if open_browser:
+                try:
+                    opened = webbrowser.open(url)
+                except Exception:  # noqa: BLE001 - headless environments
+                    opened = False
+                if not opened:
+                    say(
+                        "Browser launch failed; copy the URL above into a browser. "
+                        "On a remote host, rerun with `sora login codex --paste` "
+                        "or forward port 1455 over SSH."
+                    )
+            if not event.wait(wait_timeout):
+                raise CodexAuthError(
+                    "Codex sign-in timed out. Run `sora login codex` again."
+                )
+        except KeyboardInterrupt:
+            raise CodexAuthError("Codex sign-in cancelled.") from None
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+        error = result.get("error")
+        if error:
+            raise CodexAuthError(f"Codex sign-in failed: {error}")
+        code = result.get("code")
+        if not code:
+            raise CodexAuthError(
+                "Codex sign-in did not return an authorization code."
+            )
     tokens = exchange_code(
         code,
         code_verifier=verifier,

@@ -205,6 +205,30 @@ def test_login_rejects_unknown_oauth_provider():
     assert "codex" in (result.stdout + result.stderr)
 
 
+def test_login_paste_flag_uses_manual_flow(monkeypatch):
+    from sora_agent import codex_auth
+
+    captured = {}
+
+    class FakeTokens:
+        email = "user@example.com"
+        account_id = "acct-1"
+        plan_type = "plus"
+
+    def fake_login(*, open_browser=True, manual=False, notify=None):
+        captured["open_browser"] = open_browser
+        captured["manual"] = manual
+        return FakeTokens()
+
+    monkeypatch.setattr(codex_auth, "run_login", fake_login)
+
+    result = _invoke("login", "codex", "--paste")
+
+    assert result.exit_code == 0, result.stdout
+    assert captured["manual"] is True
+    assert "Signed in to Codex" in result.stdout
+
+
 def test_set_key_points_codex_users_at_login():
     settings = recommended_settings()
     settings.provider.kind = "codex"

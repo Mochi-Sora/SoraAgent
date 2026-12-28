@@ -436,3 +436,118 @@ def test_state_mismatch_fails_login(tmp_path: Path) -> None:
         )
 
     assert not target.exists()
+
+
+def test_run_login_manual_paste_completes_without_listening(tmp_path: Path) -> None:
+    import socket
+
+    target = tmp_path / "codex.json"
+    tokens = _tokens()
+    opener = _Opener(
+        responses=[
+            {
+                "access_token": tokens.access_token,
+                "refresh_token": tokens.refresh_token,
+                "id_token": tokens.id_token,
+                "expires_in": 1000,
+            }
+        ]
+    )
+    store = CodexTokenStore(target, clock=lambda: NOW, opener=opener)
+    blocker = socket.socket()
+    blocker.bind(("127.0.0.1", 0))
+    blocker.listen(1)
+    busy_port = blocker.getsockname()[1]
+    urls: list[str] = []
+
+    def notify(message: str) -> None:
+        if message.startswith("http"):
+            urls.append(message)
+
+    def fake_input(_prompt: str) -> str:
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(urls[0]).query)
+        redirect = query["redirect_uri"][0]
+        state = query["state"][0]
+        return (
+            redirect
+            + "?"
+            + urllib.parse.urlencode({"code": "pasted-code", "state": state})
+        )
+
+    try:
+        result = run_login(
+            store=store,
+            port=busy_port,
+            manual=True,
+            input_fn=fake_input,
+            notify=notify,
+            opener=opener,
+            clock=lambda: NOW,
+        )
+    finally:
+        blocker.close()
+
+    assert result.account_id == "acct-1"
+    assert load_tokens(target) is not None
+    fields = opener.calls[0][1]
+    assert fields["code"] == "pasted-code"
+    assert fields["redirect_uri"] == f"http://localhost:{busy_port}/auth/callback"
+
+
+def test_run_login_manual_paste_rejects_wrong_state(tmp_path: Path) -> None:
+    target = tmp_path / "codex.json"
+    store = CodexTokenStore(target, opener=_Opener())
+
+    with pytest.raises(CodexAuthError, match="state mismatch"):
+        run_login(
+            store=store,
+            port=1455,
+            manual=True,
+            input_fn=lambda _prompt: (
+                "http://localhost:1455/auth/callback?code=abc&state=wrong"
+            ),
+            notify=lambda _message: None,
+            opener=store.opener,
+            clock=lambda: NOW,
+        )
+
+    assert not target.exists()
+
+
+def test_run_login_manual_paste_surfaces_oauth_error(tmp_path: Path) -> None:
+    target = tmp_path / "codex.json"
+    store = CodexTokenStore(target, opener=_Opener())
+
+    with pytest.raises(CodexAuthError, match="access_denied"):
+        run_login(
+            store=store,
+            port=1455,
+            manual=True,
+            input_fn=lambda _prompt: (
+                "http://localhost:1455/auth/callback"
+                "?error=access_denied&error_description=denied+by+user"
+            ),
+            notify=lambda _message: None,
+            opener=store.opener,
+            clock=lambda: NOW,
+        )
+
+    assert not target.exists()
+
+
+def test_run_login_manual_paste_requires_callback_url(tmp_path: Path) -> None:
+    target = tmp_path / "codex.json"
+    store = CodexTokenStore(target, opener=_Opener())
+
+    with pytest.raises(CodexAuthError, match="not a sign-in callback URL"):
+        run_login(
+            store=store,
+            port=1455,
+            manual=True,
+            input_fn=lambda _prompt: "just-a-code",
+            notify=lambda _message: None,
+            opener=store.opener,
+            clock=lambda: NOW,
+        )
+
+    assert not target.exists()

@@ -9,6 +9,19 @@ installable tags.
 Unreleased work is listed under `[Unreleased]` and renamed to the release
 version (with its date) when the tag is cut.
 
+## [Unreleased]
+
+### Added
+
+- **Headless Codex sign-in (`--paste`):** `sora login codex --paste` completes
+  the browser PKCE flow without binding a localhost listener: it prints the
+  authorize URL, then reads the `http://localhost:1455/auth/callback?code=...&state=...`
+  URL pasted from a browser on another machine (for example a VPS or SSH host).
+  The callback `state` is verified, OAuth errors are surfaced, and the code is
+  exchanged from the remote host. `sora setup` asks which method to use and
+  defaults to paste on a headless Linux host; the regular browser flow now
+  suggests `--paste` or an SSH port forward when the browser cannot launch.
+
 ## [0.5.11] - 2026-12-28
 
 ### Added

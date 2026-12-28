@@ -209,6 +209,14 @@ def login(
         "--no-browser",
         help="Print the sign-in URL without opening a browser.",
     ),
+    paste: bool = typer.Option(
+        False,
+        "--paste",
+        help=(
+            "Paste the callback URL from your browser instead of listening on "
+            "localhost (for remote/SSH/VPS hosts where the browser runs elsewhere)."
+        ),
+    ),
 ) -> None:
     """Sign in to an OAuth model provider."""
     name = provider.strip().lower()
@@ -217,7 +225,9 @@ def login(
     from ..codex_auth import CodexAuthError, codex_auth_path, run_login
 
     try:
-        tokens = run_login(open_browser=not no_browser, notify=ui.info)
+        tokens = run_login(
+            open_browser=not no_browser, manual=paste, notify=ui.info
+        )
     except (CodexAuthError, KeyboardInterrupt) as exc:
         ui.error(str(exc) or "Sign-in cancelled.")
         raise typer.Exit(1) from exc
