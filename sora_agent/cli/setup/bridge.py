@@ -16,7 +16,7 @@ from pathlib import Path
 from .. import prompts, ui
 from ._compat import package as _pkg
 
-SORADESK_BRIDGE_VERSION = "0.3.5"
+SORADESK_BRIDGE_VERSION = "0.3.6"
 
 
 _SORADESK_GIT = (

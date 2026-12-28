@@ -9,7 +9,7 @@ installable tags.
 Unreleased work is listed under `[Unreleased]` and renamed to the release
 version (with its date) when the tag is cut.
 
-## [Unreleased]
+## [0.5.11] - 2026-12-28
 
 ### Added
 
@@ -72,6 +72,9 @@ version (with its date) when the tag is cut.
 
 ### Changed
 
+- `SORADESK_BRIDGE_VERSION` is now `0.3.6`, matching SoraDesk 0.3.6 (Markdown
+  rendering in chat); `sora update` refreshes an older installed `sora-desktop`
+  bridge to that version.
 - For OpenAI API-key models, memory wake is skipped when the selected model
   requires the Responses API (set `SORA_MEMORY_WAKE_MODEL` to a chat-completions
   model to keep it enabled) and automatic vision selection only uses
