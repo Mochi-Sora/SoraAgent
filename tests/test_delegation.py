@@ -239,6 +239,24 @@ def test_specialist_runner_caches_provider_and_registry(monkeypatch, tmp_path):
     assert runner.last_run["stop_reason"] == "completed"
 
 
+def test_specialist_provider_override_can_use_codex_without_a_key(tmp_path):
+    from sora_agent.delegation import SpecialistAgentRunner
+    from sora_agent.providers_codex import CodexOAuthProvider
+    from sora_agent.settings import recommended_settings
+
+    settings = recommended_settings()
+    settings.provider.kind = "mock"
+    runner = SpecialistAgentRunner(
+        settings, secrets={}, store=DelegationStore(tmp_path / "delegations")
+    )
+    agent = _agent(provider="codex", model="gpt-6.3-astra")
+
+    provider = runner._provider_for(agent)
+
+    assert isinstance(provider, CodexOAuthProvider)
+    assert provider.model == "gpt-6.3-astra"
+
+
 def test_agent_manifest_round_trips_tags_and_examples():
     agent = _agent(tags=("sql", "postgres"), examples=("optimize a query",))
 
