@@ -35,7 +35,7 @@ def _env_float(name: str, default: float, minimum: float = 0.1) -> float:
         return default
 
 
-WEB_SEARCH_PROVIDERS = ("auto", "duckduckgo", "tavily", "brave", "custom", "off")
+WEB_SEARCH_PROVIDERS = ("auto", "duckduckgo", "tavily", "brave", "searxng", "custom", "off")
 
 
 @dataclass
@@ -48,9 +48,13 @@ class WebSearchConfig:
 
     provider: str = "auto"
     url: str = ""
+    searxng_url: str = ""
     tavily_api_key: str = field(default="", repr=False)
     brave_api_key: str = field(default="", repr=False)
     api_key: str = field(default="", repr=False)
+
+    def effective_searxng_url(self) -> str:
+        return (self.searxng_url or self.url or "").strip()
 
     def resolved_provider(self) -> str:
         provider = (self.provider or "auto").strip().lower()
@@ -61,6 +65,8 @@ class WebSearchConfig:
                 return "tavily"
             if self.brave_api_key.strip():
                 return "brave"
+            if self.effective_searxng_url():
+                return "searxng"
             return "duckduckgo"
         return provider
 
@@ -145,6 +151,7 @@ class ToolPackConfig:
             provider=os.getenv("SORA_WEB_SEARCH_PROVIDER", "auto").strip()
             or "auto",
             url=os.getenv("SORA_WEB_SEARCH_URL", "").strip(),
+            searxng_url=os.getenv("SORA_SEARXNG_URL", "").strip(),
             tavily_api_key=os.getenv("TAVILY_API_KEY", "").strip(),
             brave_api_key=os.getenv("BRAVE_SEARCH_API_KEY", "").strip(),
             api_key=os.getenv("SORA_WEB_SEARCH_API_KEY", "").strip(),

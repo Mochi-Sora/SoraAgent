@@ -43,7 +43,15 @@ PERSONALITY_BASES = (
 )
 WARMTH_LEVELS = ("very_cold", "cold", "neutral", "warm", "very_warm")
 APPROVAL_MODES = ("off", "ask")
-WEB_SEARCH_PROVIDERS = ("auto", "duckduckgo", "tavily", "brave", "custom", "off")
+WEB_SEARCH_PROVIDERS = (
+    "auto",
+    "duckduckgo",
+    "tavily",
+    "brave",
+    "searxng",
+    "custom",
+    "off",
+)
 
 
 class SettingsError(ValueError):
@@ -333,11 +341,12 @@ class WebSearchSettings:
 
     Keys never live here; they are read from the environment or
     ``secrets.env``.  DuckDuckGo is the keyless default; ``auto`` prefers a
-    custom endpoint, then Tavily, then Brave, then DuckDuckGo.
+    custom endpoint, then Tavily, then Brave, then SearXNG, then DuckDuckGo.
     """
 
     provider: str = "duckduckgo"
     url: str | None = None
+    searxng_url: str | None = None
 
     def __post_init__(self) -> None:
         provider = str(self.provider or "auto").strip().lower()
@@ -348,6 +357,7 @@ class WebSearchSettings:
             )
         self.provider = provider
         self.url = _as_optional_str(self.url)
+        self.searxng_url = _as_optional_str(self.searxng_url)
 
     @classmethod
     def from_dict(cls, data: Any) -> WebSearchSettings:
@@ -355,6 +365,7 @@ class WebSearchSettings:
         return cls(
             provider=_as_str(raw.get("provider"), "duckduckgo"),
             url=_as_optional_str(raw.get("url")),
+            searxng_url=_as_optional_str(raw.get("searxng_url")),
         )
 
 

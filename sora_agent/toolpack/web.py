@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import re
+import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -156,6 +158,9 @@ class _HTMLText(HTMLParser):
 
 
 _DDG_HTML_URL = "https://html.duckduckgo.com/html/"
+_DDG_LITE_URL = "https://lite.duckduckgo.com/lite/"
+_SEARCH_CACHE_TTL = 300.0
+_SEARCH_CACHE_MAX = 128
 _DDG_USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
@@ -178,6 +183,51 @@ _DDG_VOID = frozenset(
         "wbr",
     }
 )
+
+
+class _SearchConfigError(ValueError):
+    """A provider is selected without the credentials or URL it needs."""
+
+
+_search_cache: dict[tuple[str, str, int], tuple[float, list[dict[str, str]]]] = {}
+_search_cache_lock = threading.Lock()
+
+
+def _cache_key(provider: str, query: str, count: int) -> tuple[str, str, int]:
+    return (provider, " ".join(query.lower().split()), count)
+
+
+def _cache_get(key: tuple[str, str, int]) -> list[dict[str, str]] | None:
+    now = time.monotonic()
+    with _search_cache_lock:
+        entry = _search_cache.get(key)
+        if entry is None:
+            return None
+        expires, results = entry
+        if expires <= now:
+            _search_cache.pop(key, None)
+            return None
+        return results
+
+
+def _cache_put(key: tuple[str, str, int], results: list[dict[str, str]]) -> None:
+    if not results:
+        return
+    now = time.monotonic()
+    with _search_cache_lock:
+        _search_cache.pop(key, None)
+        for stale in [
+            name for name, (expires, _) in _search_cache.items() if expires <= now
+        ]:
+            _search_cache.pop(stale, None)
+        while len(_search_cache) >= _SEARCH_CACHE_MAX:
+            _search_cache.pop(next(iter(_search_cache)), None)
+        _search_cache[key] = (now + _SEARCH_CACHE_TTL, results)
+
+
+def _clear_search_cache() -> None:
+    with _search_cache_lock:
+        _search_cache.clear()
 
 
 def _decode_ddg_href(href: str) -> str:
@@ -248,48 +298,253 @@ class _DuckDuckGoParser(HTMLParser):
             self._active["snippet"] += data
 
 
-def _parse_ddg_results(html: str, limit: int) -> list[dict[str, str]]:
-    parser = _DuckDuckGoParser()
-    parser.feed(html)
-    results: list[dict[str, str]] = []
-    for item in parser.results:
+class _DuckDuckGoLiteParser(HTMLParser):
+    """Extract ``result-link`` links and ``result-snippet`` text from lite."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.results: list[dict[str, str]] = []
+        self._active: dict[str, str] | None = None
+        self._mode: str | None = None
+        self._depth = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = dict(attrs)
+        classes = (values.get("class") or "").split()
+        if tag == "a" and "result-link" in classes:
+            url = _decode_ddg_href(values.get("href") or "")
+            if url and "duckduckgo.com/y.js" not in url:
+                self._active = {"title": "", "url": url, "snippet": ""}
+                self.results.append(self._active)
+                self._mode = "title"
+                self._depth = 1
+            else:
+                self._active = None
+                self._mode = None
+            return
+        if (
+            self._active is not None
+            and self._mode is None
+            and "result-snippet" in classes
+        ):
+            self._mode = "snippet"
+            self._depth = 1
+            return
+        if self._mode is not None and tag not in _DDG_VOID:
+            self._depth += 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if self._mode is None or tag in _DDG_VOID:
+            return
+        self._depth -= 1
+        if self._depth <= 0:
+            self._mode = None
+            self._depth = 0
+
+    def handle_data(self, data: str) -> None:
+        if self._active is None or self._mode is None:
+            return
+        if self._mode == "title":
+            self._active["title"] += data
+        else:
+            self._active["snippet"] += data
+
+
+def _normalize_ddg_results(
+    results: list[dict[str, str]], limit: int
+) -> list[dict[str, str]]:
+    normalized: list[dict[str, str]] = []
+    for item in results:
         title = " ".join(item["title"].split())
         snippet = " ".join(item["snippet"].split())
         if title and item["url"]:
-            results.append(
+            normalized.append(
                 {"title": title, "url": item["url"], "snippet": snippet}
             )
-    return results[:limit]
+    return normalized[:limit]
 
 
-def _duckduckgo_search(query: str, limit: int, timeout: float) -> list[dict[str, str]]:
-    url = _DDG_HTML_URL + "?" + urllib.parse.urlencode(
-        {"q": query, "kl": "wt-wt"}
-    )
+def _parse_ddg_results(html: str, limit: int) -> list[dict[str, str]]:
+    parser = _DuckDuckGoParser()
+    parser.feed(html)
+    return _normalize_ddg_results(parser.results, limit)
+
+
+def _parse_ddg_lite_results(html: str, limit: int) -> list[dict[str, str]]:
+    parser = _DuckDuckGoLiteParser()
+    parser.feed(html)
+    return _normalize_ddg_results(parser.results, limit)
+
+
+def _ddg_get(url: str, timeout: float) -> tuple[int, str]:
     request = urllib.request.Request(
         url,
         headers={
             "User-Agent": _DDG_USER_AGENT,
             "Accept": "text/html,application/xhtml+xml",
             "Accept-Language": "en-US,en;q=0.8",
+            "Referer": "https://duckduckgo.com/",
         },
     )
     with urlopen(request, timeout=timeout) as response:
         status = getattr(response, "status", 200)
         raw = response.read(2_000_000)
         charset = response.headers.get_content_charset() or "utf-8"
-    text = raw.decode(charset, errors="replace")
+    return status, raw.decode(charset, errors="replace")
+
+
+def _duckduckgo_html_search(
+    query: str, limit: int, timeout: float
+) -> list[dict[str, str]]:
+    url = _DDG_HTML_URL + "?" + urllib.parse.urlencode(
+        {"q": query, "kl": "wt-wt"}
+    )
+    status, text = _ddg_get(url, timeout)
     if status != 200:
         raise ValueError(
             f"DuckDuckGo returned HTTP {status} (challenge or rate limit)"
         )
     results = _parse_ddg_results(text, limit)
     if not results and ("anomaly" in text.lower() or "challenge" in text.lower()):
-        raise ValueError(
-            "DuckDuckGo returned a bot challenge; use Tavily, Brave, or a "
-            "custom endpoint for this server"
-        )
+        raise ValueError("DuckDuckGo returned a bot challenge")
     return results
+
+
+def _duckduckgo_lite_search(
+    query: str, limit: int, timeout: float
+) -> list[dict[str, str]]:
+    url = _DDG_LITE_URL + "?" + urllib.parse.urlencode(
+        {"q": query, "kl": "wt-wt"}
+    )
+    status, text = _ddg_get(url, timeout)
+    if status != 200:
+        raise ValueError(
+            f"DuckDuckGo lite returned HTTP {status} (challenge or rate limit)"
+        )
+    results = _parse_ddg_lite_results(text, limit)
+    if not results and ("anomaly" in text.lower() or "challenge" in text.lower()):
+        raise ValueError("DuckDuckGo lite returned a bot challenge")
+    return results
+
+
+def _duckduckgo_search(query: str, limit: int, timeout: float) -> list[dict[str, str]]:
+    try:
+        return _duckduckgo_html_search(query, limit, timeout)
+    except (urllib.error.URLError, TimeoutError, OSError):
+        raise
+    except ValueError as html_exc:
+        try:
+            results = _duckduckgo_lite_search(query, limit, timeout)
+        except (ValueError, urllib.error.URLError, TimeoutError, OSError) as lite_exc:
+            raise ValueError(f"{html_exc}; lite fallback: {lite_exc}") from lite_exc
+        if results:
+            return results
+        raise ValueError(str(html_exc)) from html_exc
+
+
+def _searxng_search(
+    query: str, limit: int, timeout: float, base_url: str
+) -> list[dict[str, str]]:
+    base = base_url.strip().rstrip("/")
+    if not base.startswith(("http://", "https://")):
+        raise ValueError("SearXNG URL must start with http:// or https://")
+    endpoint = base if base.endswith("/search") else base + "/search"
+    url = endpoint + "?" + urllib.parse.urlencode(
+        {"q": query, "format": "json"}
+    )
+    try:
+        payload = _http_json(url, timeout=timeout)
+    except ValueError as exc:
+        raise ValueError(
+            f"{exc}; make sure the SearXNG instance allows the json format "
+            "(settings.yml formats includes json)"
+        ) from exc
+    return _search_results(payload)[:limit]
+
+
+def _search_with_provider(
+    search: Any, provider: str, query: str, count: int, timeout: float
+) -> list[dict[str, str]]:
+    if provider == "duckduckgo":
+        return _duckduckgo_search(query, count, timeout)
+    if provider == "searxng":
+        base = search.effective_searxng_url()
+        if not base:
+            raise _SearchConfigError(
+                "web_search provider 'searxng' is selected but no SearXNG URL is "
+                "set (SORA_SEARXNG_URL / features.web_search.searxng_url)."
+            )
+        return _searxng_search(query, count, timeout, base)
+    if provider == "tavily":
+        if not search.tavily_api_key:
+            raise _SearchConfigError(
+                "web_search provider 'tavily' is selected but TAVILY_API_KEY is "
+                "not set (environment or secrets.env)."
+            )
+        payload = _http_json(
+            "https://api.tavily.com/search",
+            payload={
+                "api_key": search.tavily_api_key,
+                "query": query,
+                "max_results": count,
+                "include_answer": False,
+            },
+            timeout=timeout,
+        )
+        return _search_results(payload)
+    if provider == "brave":
+        if not search.brave_api_key:
+            raise _SearchConfigError(
+                "web_search provider 'brave' is selected but "
+                "BRAVE_SEARCH_API_KEY is not set (environment or secrets.env)."
+            )
+        url = (
+            "https://api.search.brave.com/res/v1/web/search?"
+            + urllib.parse.urlencode({"q": query, "count": count})
+        )
+        payload = _http_json(
+            url,
+            headers={
+                "X-Subscription-Token": search.brave_api_key,
+                "Accept": "application/json",
+            },
+            timeout=timeout,
+        )
+        return _search_results(payload)
+    if provider == "custom":
+        if not search.url:
+            raise _SearchConfigError(
+                "web_search provider 'custom' is selected but no "
+                "SORA_WEB_SEARCH_URL / features.web_search.url is set."
+            )
+        headers = {}
+        if search.api_key:
+            headers["Authorization"] = "Bearer " + search.api_key
+        payload = _http_json(
+            search.url,
+            payload={"query": query, "limit": count},
+            headers=headers,
+            timeout=timeout,
+        )
+        return _search_results(payload)
+    raise _SearchConfigError(f"unknown web_search provider: {provider!r}")
+
+
+def _fallback_providers(search: Any, provider: str) -> list[str]:
+    """Ordered fallbacks for the keyless default that is often challenged."""
+
+    if provider != "duckduckgo":
+        return []
+    fallbacks: list[str] = []
+    if str(search.url).strip():
+        fallbacks.append("custom")
+    if str(search.tavily_api_key).strip():
+        fallbacks.append("tavily")
+    if str(search.brave_api_key).strip():
+        fallbacks.append("brave")
+    if search.effective_searxng_url():
+        fallbacks.append("searxng")
+    return fallbacks
 
 
 def _extract_page(
@@ -358,75 +613,52 @@ def register_web_tools(registry: ToolRegistry, config: Any) -> list[Tool]:
         timeout = config.web_timeout
         search = config.web_search
         provider = search.resolved_provider()
+        if provider == "off":
+            return (
+                "error: web_search is disabled by configuration "
+                "(features.web_search.provider = 'off')."
+            )
+        cache_key = _cache_key(provider, query, count)
+        cached = _cache_get(cache_key)
+        if cached is not None:
+            return _render_results(query, cached[:count])
         try:
-            if provider == "off":
-                return (
-                    "error: web_search is disabled by configuration "
-                    "(features.web_search.provider = 'off')."
-                )
-            if provider == "duckduckgo":
-                results = _duckduckgo_search(query, count, timeout)
-                return _render_results(query, results[:count])
-            if provider == "tavily":
-                if not search.tavily_api_key:
-                    return (
-                        "error: web_search provider 'tavily' is selected but "
-                        "TAVILY_API_KEY is not set (environment or secrets.env)."
-                    )
-                payload = _http_json(
-                    "https://api.tavily.com/search",
-                    payload={
-                        "api_key": search.tavily_api_key,
-                        "query": query,
-                        "max_results": count,
-                        "include_answer": False,
-                    },
-                    timeout=timeout,
-                )
-            elif provider == "brave":
-                if not search.brave_api_key:
-                    return (
-                        "error: web_search provider 'brave' is selected but "
-                        "BRAVE_SEARCH_API_KEY is not set (environment or secrets.env)."
-                    )
-                url = (
-                    "https://api.search.brave.com/res/v1/web/search?"
-                    + urllib.parse.urlencode({"q": query, "count": count})
-                )
-                payload = _http_json(
-                    url,
-                    headers={
-                        "X-Subscription-Token": search.brave_api_key,
-                        "Accept": "application/json",
-                    },
-                    timeout=timeout,
-                )
-            elif provider == "custom":
-                if not search.url:
-                    return (
-                        "error: web_search provider 'custom' is selected but no "
-                        "SORA_WEB_SEARCH_URL / features.web_search.url is set."
-                    )
-                headers = {}
-                if search.api_key:
-                    headers["Authorization"] = "Bearer " + search.api_key
-                payload = _http_json(
-                    search.url,
-                    payload={"query": query, "limit": count},
-                    headers=headers,
-                    timeout=timeout,
-                )
-            else:
-                return f"error: unknown web_search provider: {provider!r}"
+            results = _search_with_provider(search, provider, query, count, timeout)
+        except _SearchConfigError as exc:
+            return f"error: {exc}"
         except (urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
+            failures = [str(exc)]
+            for fallback in _fallback_providers(search, provider):
+                try:
+                    results = _search_with_provider(
+                        search, fallback, query, count, timeout
+                    )
+                except (
+                    _SearchConfigError,
+                    urllib.error.URLError,
+                    TimeoutError,
+                    ValueError,
+                    OSError,
+                ) as fallback_exc:
+                    failures.append(f"{fallback}: {fallback_exc}")
+                    continue
+                _cache_put(cache_key, results)
+                note = (
+                    f"Note: search provider {provider!r} failed ({exc}); "
+                    f"results are from {fallback!r}."
+                )
+                return _render_results(query, results[:count]) + "\n\n" + note
             if provider == "duckduckgo":
                 return (
                     "error: DuckDuckGo search failed: "
-                    f"{exc}. If this server is blocked, set "
-                    "features.web_search.provider to tavily, brave, or custom."
+                    + "; ".join(failures)
+                    + ". Keyless DuckDuckGo is frequently challenged from "
+                    "servers. Set features.web_search.provider to searxng, "
+                    "tavily, or brave (or a custom endpoint URL) for reliable "
+                    "search."
                 )
             return f"error: web search ({provider}) failed: {exc}"
-        results = _search_results(payload)
+        _cache_put(cache_key, results)
         return _render_results(query, results[:count])
 
     def web_extract(

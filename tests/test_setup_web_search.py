@@ -45,6 +45,28 @@ def test_setup_web_search_saves_tavily_key(monkeypatch, tmp_path: Path) -> None:
     assert load_secrets(secrets_file)["TAVILY_API_KEY"] == "tvly-test-key"
 
 
+def test_setup_web_search_saves_searxng_url(monkeypatch) -> None:
+    settings = recommended_settings()
+    monkeypatch.setattr(
+        setup_mod.prompts, "select", lambda *args, **kwargs: "searxng"
+    )
+    monkeypatch.setattr(
+        setup_mod.prompts,
+        "text",
+        lambda *args, **kwargs: "https://searx.example.test",
+    )
+    monkeypatch.setattr(
+        setup_mod.prompts,
+        "password",
+        lambda *args, **kwargs: pytest.fail("SearXNG must not ask for a key"),
+    )
+
+    setup_mod._configure_web_search(settings, {})
+
+    assert settings.features.web_search.provider == "searxng"
+    assert settings.features.web_search.searxng_url == "https://searx.example.test"
+
+
 def test_code_packages_are_opt_in(monkeypatch) -> None:
     settings = recommended_settings()
     monkeypatch.setattr(

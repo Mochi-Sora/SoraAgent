@@ -231,18 +231,20 @@ def _configure_web_search(settings: Settings, secrets: dict[str, str]) -> None:
     ui.section(
         "Web search",
         "DuckDuckGo works without a key and is the default. Tavily and Brave "
-        "use a saved API key; Custom points at a SearXNG or compatible JSON "
-        "endpoint. Keys are written to secrets.env, never config.json.",
+        "use a saved API key; SearXNG points at your own instance with the JSON "
+        "API enabled; Custom points at any compatible JSON endpoint. Keys are "
+        "written to secrets.env, never config.json.",
     )
     current = search.provider if search.provider != "auto" else "duckduckgo"
     provider = prompts.select(
         "Search provider",
         [
             ("DuckDuckGo (no key)", "duckduckgo"),
-            ("Auto (custom > Tavily > Brave > DuckDuckGo)", "auto"),
+            ("Auto (custom > Tavily > Brave > SearXNG > DuckDuckGo)", "auto"),
             ("Tavily", "tavily"),
             ("Brave", "brave"),
-            ("Custom endpoint / SearXNG", "custom"),
+            ("SearXNG instance (JSON API)", "searxng"),
+            ("Custom JSON endpoint", "custom"),
             ("Off", "off"),
         ],
         default=current,
@@ -259,6 +261,21 @@ def _configure_web_search(settings: Settings, secrets: dict[str, str]) -> None:
             update_secrets({env_name: value.strip()})
             secrets[env_name] = value.strip()
             ui.success(f"Saved {env_name} to {secrets_path()}")
+    elif provider == "searxng":
+        url = prompts.text(
+            "SearXNG base URL",
+            search.searxng_url or "",
+            validate=lambda value: (
+                True
+                if value.strip().startswith(("http://", "https://"))
+                else "enter an http:// or https:// URL"
+            ),
+        )
+        search.searxng_url = url.strip() or None
+        ui.info(
+            "The instance must allow the JSON API (formats includes 'json' in "
+            "settings.yml)."
+        )
     elif provider == "custom":
         url = prompts.text(
             "Search endpoint URL",

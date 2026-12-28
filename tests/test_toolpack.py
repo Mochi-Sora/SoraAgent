@@ -16,6 +16,7 @@ from sora_agent.runtime_setup import build_registry, resolve_web_search
 from sora_agent.settings import advanced_settings, recommended_settings
 from sora_agent.tool_search import FindToolsTool, ToolGate
 from sora_agent.toolpack import CORE_TOOL_NAMES, ToolPackConfig, register_core_tools
+from sora_agent.toolpack import web as web_module
 from sora_agent.toolpack.config import WebSearchConfig
 from sora_agent.toolpack.delegation import register_delegation_tools
 from sora_agent.tools import ToolRegistry
@@ -173,6 +174,7 @@ def test_web_search_disabled_and_private_url_rejected(monkeypatch, tmp_path):
         "BRAVE_SEARCH_API_KEY",
         "SORA_WEB_SEARCH_URL",
         "SORA_WEB_SEARCH_API_KEY",
+        "SORA_SEARXNG_URL",
     ):
         monkeypatch.delenv(name, raising=False)
     registry = _registry(
@@ -236,6 +238,7 @@ def test_web_search_duckduckgo_decodes_results(monkeypatch, tmp_path):
 
 
 def test_web_search_duckduckgo_challenge_is_reported(monkeypatch, tmp_path):
+    web_module._clear_search_cache()
     monkeypatch.setattr(
         "sora_agent.toolpack.web.urlopen",
         lambda request, timeout: _FakeHTTPResponse("anomaly challenge", status=202),
@@ -248,6 +251,136 @@ def test_web_search_duckduckgo_challenge_is_reported(monkeypatch, tmp_path):
 
     assert "DuckDuckGo search failed" in output
     assert "HTTP 202" in output
+
+
+def test_web_search_duckduckgo_falls_back_to_lite(monkeypatch, tmp_path):
+    web_module._clear_search_cache()
+    lite_html = """
+    <html><body>
+      <a class="result-link"
+         href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Flite">
+        Lite result
+      </a>
+      <td class="result-snippet">Lite snippet.</td>
+    </body></html>
+    """
+
+    def fake_urlopen(request, timeout):
+        if "lite.duckduckgo.com" in request.full_url:
+            return _FakeHTTPResponse(lite_html, status=200)
+        return _FakeHTTPResponse("anomaly", status=202)
+
+    monkeypatch.setattr("sora_agent.toolpack.web.urlopen", fake_urlopen)
+    registry = _registry(
+        tmp_path, web_search=WebSearchConfig(provider="duckduckgo")
+    )
+
+    output = registry.get("web_search").call(query="lite fallback")
+
+    assert "Lite result" in output
+    assert "https://example.com/lite" in output
+    assert "Lite snippet." in output
+
+
+def test_web_search_searxng_uses_json_api(monkeypatch, tmp_path):
+    web_module._clear_search_cache()
+    captured: dict[str, str] = {}
+
+    def fake_http_json(url, *, payload=None, headers=None, timeout=20.0):
+        captured["url"] = url
+        return {
+            "results": [
+                {
+                    "title": "SearX result",
+                    "url": "https://example.com/sx",
+                    "content": "SearX snippet.",
+                }
+            ]
+        }
+
+    monkeypatch.setattr("sora_agent.toolpack.web._http_json", fake_http_json)
+    registry = _registry(
+        tmp_path,
+        web_search=WebSearchConfig(
+            provider="searxng", searxng_url="https://searx.example.test"
+        ),
+    )
+
+    output = registry.get("web_search").call(query="searx query", limit=3)
+
+    assert "SearX result" in output
+    assert captured["url"].startswith("https://searx.example.test/search?")
+    assert "format=json" in captured["url"]
+
+
+def test_web_search_searxng_without_url_is_reported(monkeypatch, tmp_path):
+    web_module._clear_search_cache()
+    registry = _registry(
+        tmp_path, web_search=WebSearchConfig(provider="searxng")
+    )
+    assert "SORA_SEARXNG_URL" in registry.get("web_search").call(query="x")
+
+
+def test_web_search_results_are_cached(monkeypatch, tmp_path):
+    web_module._clear_search_cache()
+    html = """
+    <html><body>
+      <a class="result__a" href="https://example.net/cached">Cached</a>
+      <a class="result__snippet">Stored for a short while.</a>
+    </body></html>
+    """
+    calls: list[str] = []
+
+    def fake_urlopen(request, timeout):
+        calls.append(request.full_url)
+        return _FakeHTTPResponse(html)
+
+    monkeypatch.setattr("sora_agent.toolpack.web.urlopen", fake_urlopen)
+    registry = _registry(
+        tmp_path, web_search=WebSearchConfig(provider="duckduckgo")
+    )
+
+    first = registry.get("web_search").call(query="cached query")
+    second = registry.get("web_search").call(query="Cached   Query")
+
+    assert "Cached" in first and "Cached" in second
+    assert len(calls) == 1
+
+
+def test_web_search_falls_back_when_duckduckgo_is_challenged(
+    monkeypatch, tmp_path
+):
+    web_module._clear_search_cache()
+
+    def challenged(*_args, **_kwargs):
+        raise ValueError("DuckDuckGo returned HTTP 202")
+
+    monkeypatch.setattr(
+        "sora_agent.toolpack.web._duckduckgo_search", challenged
+    )
+    monkeypatch.setattr(
+        "sora_agent.toolpack.web._http_json",
+        lambda url, *, payload=None, headers=None, timeout=20.0: {
+            "results": [
+                {
+                    "title": "Fallback",
+                    "url": "https://example.com/fallback",
+                    "content": "Answered by Tavily.",
+                }
+            ]
+        },
+    )
+    registry = _registry(
+        tmp_path,
+        web_search=WebSearchConfig(
+            provider="duckduckgo", tavily_api_key="tvly-test"
+        ),
+    )
+
+    output = registry.get("web_search").call(query="fallback query")
+
+    assert "Fallback" in output
+    assert "results are from 'tavily'" in output
 
 
 def test_explicit_provider_without_key_is_reported(tmp_path):
@@ -536,6 +669,7 @@ def test_resolve_web_search_prefers_saved_keys_then_auto(monkeypatch):
     for name in (
         "SORA_WEB_SEARCH_PROVIDER",
         "SORA_WEB_SEARCH_URL",
+        "SORA_SEARXNG_URL",
         "TAVILY_API_KEY",
         "BRAVE_SEARCH_API_KEY",
         "SORA_WEB_SEARCH_API_KEY",
@@ -551,6 +685,32 @@ def test_resolve_web_search_prefers_saved_keys_then_auto(monkeypatch):
     settings.features.web_search.provider = "duckduckgo"
     explicit = resolve_web_search(settings, {"TAVILY_API_KEY": "tvly-test"})
     assert explicit.resolved_provider() == "duckduckgo"
+
+
+def test_resolve_web_search_reads_searxng_url(monkeypatch):
+    for name in (
+        "SORA_WEB_SEARCH_PROVIDER",
+        "SORA_WEB_SEARCH_URL",
+        "SORA_SEARXNG_URL",
+        "TAVILY_API_KEY",
+        "BRAVE_SEARCH_API_KEY",
+        "SORA_WEB_SEARCH_API_KEY",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("SORA_SEARXNG_URL", "https://searx.example.test")
+
+    settings = recommended_settings()
+    settings.features.web_search.provider = "auto"
+    resolved = resolve_web_search(settings, {})
+
+    assert resolved.resolved_provider() == "searxng"
+    assert resolved.effective_searxng_url() == "https://searx.example.test"
+
+    settings.features.web_search.provider = "searxng"
+    settings.features.web_search.url = "https://fallback.example.test"
+    monkeypatch.delenv("SORA_SEARXNG_URL", raising=False)
+    from_url = resolve_web_search(settings, {})
+    assert from_url.effective_searxng_url() == "https://fallback.example.test"
 
 
 def test_registry_passes_saved_search_key(monkeypatch):

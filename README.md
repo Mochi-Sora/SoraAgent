@@ -361,8 +361,8 @@ approval prompts, quality evaluation, keyless DuckDuckGo web search, and limits
 of 12 steps / 80 turns / 60 s timeouts / 3 retries.
 
 Advanced Setup starts with temperature `0.1` and safety features disabled. It
-also exposes the web-search provider (DuckDuckGo, Tavily, Brave, a custom
-endpoint, or off) and an opt-in installer for the `requests`/`numpy` code
+also exposes the web-search provider (DuckDuckGo, SearXNG, Tavily, Brave, a
+custom endpoint, or off) and an opt-in installer for the `requests`/`numpy` code
 extras. It shows warning panels and requires typing `I understand` before
 continuing and `save` before writing the file. With approval off,
 consequential tools execute without asking (an audit entry is still recorded).
@@ -885,7 +885,7 @@ only registered when the opt-in auto-create setting is on.
 | `search_files` | Regex content search or glob file search | no |
 | `terminal` | Run a shell command with timeout and capped output | yes |
 | `process_manage` | List/poll/log/wait/kill/write background processes | yes |
-| `web_search` | Search via DuckDuckGo (default), Tavily, Brave, or a custom endpoint | no |
+| `web_search` | Search via DuckDuckGo (default), SearXNG, Tavily, Brave, or a custom endpoint | no |
 | `web_extract` | Fetch a public HTTP(S) page as readable text | no |
 | `todo_list` | Conversation task list | no |
 | `clarify` | Ask the user 1-5 questions when blocked | no |
@@ -908,12 +908,17 @@ Behavior details:
   `SORA_TOOLPACK_ROOTS` (path-separator list), or opt the OS temp directory in
   with `SORA_TOOLPACK_ALLOW_TMP=1`.
 - `features.web_search.provider` selects `duckduckgo` (the keyless default),
-  `auto`, `tavily`, `brave`, `custom`, or `off`.  `SORA_WEB_SEARCH_PROVIDER` and
-  `SORA_WEB_SEARCH_URL` override it.  Tavily and Brave keys are read from the
-  environment or `~/.sora_agent/secrets.env`; they no longer need to be exported
-  in the gateway or bridge service.  DuckDuckGo can be challenged from
-  datacenter IPs; switch to Tavily, Brave, or a custom SearXNG endpoint if that
-  happens.
+  `auto`, `tavily`, `brave`, `searxng`, `custom`, or `off`.
+  `SORA_WEB_SEARCH_PROVIDER`, `SORA_WEB_SEARCH_URL`, and `SORA_SEARXNG_URL`
+  override it. Tavily and Brave keys are read from the environment or
+  `~/.sora_agent/secrets.env`; they no longer need to be exported in the
+  gateway or bridge service. DuckDuckGo's HTML endpoint can be challenged from
+  datacenter IPs: `web_search` tries the lite endpoint next, then falls through
+  to any configured custom/Tavily/Brave/SearXNG backend and notes which
+  provider answered. Successful searches are cached in memory for five minutes
+  (up to 128 queries). For reliable keyless search, select `searxng` (or set
+  `SORA_SEARXNG_URL`) and point it at your own instance with the `json` format
+  enabled in `settings.yml`; public instances rate-limit automated clients.
 - `SORA_TOOLPACK_TERMINAL_TIMEOUT`, `SORA_TOOLPACK_CODE_TIMEOUT`,
   `SORA_TOOLPACK_MAX_READ_BYTES`, `SORA_TOOLPACK_MAX_READ_CHARS`,
   `SORA_TOOLPACK_MAX_WRITE_BYTES`, `SORA_TOOLPACK_MAX_TERMINAL_OUTPUT`,
@@ -922,7 +927,8 @@ Behavior details:
   tune limits. `search_files` runs its regex in a child process, so a
   pathological pattern is killed at the deadline.
 - `web_extract` rejects loopback/private/reserved destinations and re-checks
-  redirects; `web_search` supports Tavily (`TAVILY_API_KEY`), Brave
+  redirects; `web_search` supports DuckDuckGo, SearXNG (`SORA_SEARXNG_URL` or
+  `features.web_search.searxng_url`), Tavily (`TAVILY_API_KEY`), Brave
   (`BRAVE_SEARCH_API_KEY`), or a custom JSON endpoint (`SORA_WEB_SEARCH_URL`).
 - `clarify` uses a `ClarificationGate`: the terminal gets a simple prompt; chat
   channels and headless library callers fail soft with an actionable

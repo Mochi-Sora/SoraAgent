@@ -301,6 +301,9 @@ def resolve_web_search(settings: Settings, secrets: Mapping[str, str] | None) ->
         or "auto"
     )
     url = os.getenv("SORA_WEB_SEARCH_URL", "").strip() or (configured.url or "")
+    searxng_url = os.getenv("SORA_SEARXNG_URL", "").strip() or (
+        configured.searxng_url or ""
+    )
     tavily = (
         os.getenv("TAVILY_API_KEY", "").strip()
         or secrets.get("TAVILY_API_KEY", "").strip()
@@ -316,6 +319,7 @@ def resolve_web_search(settings: Settings, secrets: Mapping[str, str] | None) ->
     return WebSearchConfig(
         provider=provider,
         url=url,
+        searxng_url=searxng_url,
         tavily_api_key=tavily,
         brave_api_key=brave,
         api_key=api_key,

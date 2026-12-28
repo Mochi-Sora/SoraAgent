@@ -242,6 +242,8 @@ def _tools_table(settings: Settings, secrets: dict[str, str]) -> None:
     elif provider == "brave":
         key_state = "saved" if web.brave_api_key else "MISSING"
         search_label = f"Brave ({key_state} key)"
+    elif provider == "searxng":
+        search_label = f"SearXNG ({web.effective_searxng_url() or 'no URL'})"
     elif provider == "custom":
         search_label = f"Custom ({web.url or 'no URL'})"
     else:
@@ -427,6 +429,8 @@ def _warnings(
             problems.append("Web search uses Tavily but TAVILY_API_KEY is missing.")
         elif provider == "brave" and not web.brave_api_key:
             problems.append("Web search uses Brave but BRAVE_SEARCH_API_KEY is missing.")
+        elif provider == "searxng" and not web.effective_searxng_url():
+            problems.append("Web search uses SearXNG but no SearXNG URL is set.")
         elif provider == "custom" and not web.url:
             problems.append("Web search is set to custom but has no endpoint URL.")
     if settings.features.memory.enabled and "unavailable" in memory_status.lower():

@@ -267,6 +267,19 @@ def test_web_search_settings_round_trip_and_validation():
     assert loaded.features.web_search.provider == "custom"
     assert loaded.features.web_search.url == "https://search.example.test/api"
 
+    searxng = Settings.from_dict(
+        {
+            "features": {
+                "web_search": {
+                    "provider": "searxng",
+                    "searxng_url": "https://searx.example.test",
+                }
+            }
+        }
+    )
+    assert searxng.features.web_search.provider == "searxng"
+    assert searxng.features.web_search.searxng_url == "https://searx.example.test"
+
     with pytest.raises(SettingsError):
         Settings.from_dict({"features": {"web_search": {"provider": "bing"}}})
 

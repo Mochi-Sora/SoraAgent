@@ -52,6 +52,17 @@ version (with its date) when the tag is cut.
   doctor` shows the signed-in account, plan, and token state; setup review
   shows OAuth status; `sora set-key` points Codex users at `sora login codex`.
 
+### Fixed
+
+- **Web search rate limiting:** `web_search` now retries DuckDuckGo through the
+  lite endpoint when the HTML endpoint returns a challenge (HTTP 202), falls
+  through to a configured custom/Tavily/Brave/SearXNG backend when DuckDuckGo
+  stays blocked (noting which provider answered), and caches successful
+  results in memory for five minutes (up to 128 queries). Added a first-class
+  `searxng` provider (`SORA_SEARXNG_URL`, `features.web_search.searxng_url`, a
+  setup wizard option, and `sora doctor` reporting) for a self-hosted SearXNG
+  instance with the JSON API enabled.
+
 ### Removed
 
 - Retired/non-current catalog entries: DeepSeek `deepseek-chat`,
