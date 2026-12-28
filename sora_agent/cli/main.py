@@ -217,17 +217,41 @@ def login(
             "localhost (for remote/SSH/VPS hosts where the browser runs elsewhere)."
         ),
     ),
+    device: bool = typer.Option(
+        False,
+        "--device",
+        "--device-auth",
+        help=(
+            "Sign in with a one-time device code: open the printed URL and "
+            "enter the code (best for VPS/SSH hosts)."
+        ),
+    ),
 ) -> None:
     """Sign in to an OAuth model provider."""
     name = provider.strip().lower()
     if name not in {"codex", "codex-oauth"}:
         raise typer.BadParameter("only the `codex` provider supports OAuth sign-in")
-    from ..codex_auth import CodexAuthError, codex_auth_path, run_login
+    if paste and device:
+        ui.error("Choose either --paste or --device, not both.")
+        raise typer.Exit(2)
+    from ..codex_auth import (
+        CodexAuthError,
+        codex_auth_path,
+        prefer_device_login,
+        run_device_login,
+        run_login,
+    )
 
+    use_device = device or (
+        not paste and not no_browser and prefer_device_login()
+    )
     try:
-        tokens = run_login(
-            open_browser=not no_browser, manual=paste, notify=ui.info
-        )
+        if use_device:
+            tokens = run_device_login(notify=ui.info)
+        else:
+            tokens = run_login(
+                open_browser=not no_browser, manual=paste, notify=ui.info
+            )
     except (CodexAuthError, KeyboardInterrupt) as exc:
         ui.error(str(exc) or "Sign-in cancelled.")
         raise typer.Exit(1) from exc

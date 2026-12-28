@@ -9,6 +9,26 @@ installable tags.
 Unreleased work is listed under `[Unreleased]` and renamed to the release
 version (with its date) when the tag is cut.
 
+## [0.5.13] - 2026-12-28
+
+### Fixed
+
+- **Codex OAuth scopes:** the authorize URL now requests the scopes the Codex
+  client accepts (`openid profile email offline_access api.connectors.read
+  api.connectors.invoke`) instead of an invalid bare `api` scope, which made
+  OpenAI return `invalid_scope` after approving sign-in. The authorize request
+  also sends `originator=codex_cli_rs`.
+
+### Added
+
+- **Device-code Codex sign-in:** `sora login codex --device` (alias
+  `--device-auth`) prints `https://auth.openai.com/codex/device` and a one-time
+  code, polls the device authorization endpoint until the code is approved, and
+  exchanges the returned authorization code with the device redirect URI. On
+  SSH sessions and headless Linux hosts, plain `sora login codex` selects this
+  flow automatically; `sora setup` offers device, local browser, and pasted
+  callback methods and defaults to device on headless hosts.
+
 ## [0.5.12] - 2026-12-28
 
 ### Added

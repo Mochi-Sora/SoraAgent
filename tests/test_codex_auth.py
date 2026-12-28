@@ -18,6 +18,11 @@ import pytest
 from sora_agent.codex_auth import (
     OAUTH_AUTHORIZE_URL,
     OAUTH_CLIENT_ID,
+    OAUTH_DEVICE_REDIRECT_URI,
+    OAUTH_DEVICE_TOKEN_URL,
+    OAUTH_DEVICE_USERCODE_URL,
+    OAUTH_DEVICE_VERIFY_URL,
+    OAUTH_SCOPES,
     OAUTH_TOKEN_URL,
     CodexAuthError,
     CodexTokens,
@@ -28,6 +33,9 @@ from sora_agent.codex_auth import (
     exchange_code,
     generate_pkce,
     load_tokens,
+    prefer_device_login,
+    request_device_code,
+    run_device_login,
     run_login,
     save_tokens,
 )
@@ -253,12 +261,17 @@ def test_authorize_url_contains_codex_oauth_parameters() -> None:
     assert query["response_type"] == ["code"]
     assert query["client_id"] == [OAUTH_CLIENT_ID]
     assert query["redirect_uri"] == ["http://localhost:1455/auth/callback"]
-    assert "offline_access" in query["scope"][0]
+    assert query["scope"] == [OAUTH_SCOPES]
+    assert query["scope"][0] == (
+        "openid profile email offline_access "
+        "api.connectors.read api.connectors.invoke"
+    )
     assert query["code_challenge"] == [challenge]
     assert query["code_challenge_method"] == ["S256"]
     assert query["state"] == ["state-1"]
     assert query["id_token_add_organizations"] == ["true"]
     assert query["codex_cli_simplified_flow"] == ["true"]
+    assert query["originator"] == ["codex_cli_rs"]
 
 
 def test_exchange_code_posts_pkce_fields() -> None:
@@ -551,3 +564,150 @@ def test_run_login_manual_paste_requires_callback_url(tmp_path: Path) -> None:
         )
 
     assert not target.exists()
+
+
+def _device_store(tmp_path: Path) -> tuple[CodexTokenStore, _Opener]:
+    tokens = _tokens()
+    opener = _Opener(
+        responses=[
+            {
+                "access_token": tokens.access_token,
+                "refresh_token": tokens.refresh_token,
+                "id_token": tokens.id_token,
+                "expires_in": 1000,
+            }
+        ]
+    )
+    store = CodexTokenStore(tmp_path / "codex.json", clock=lambda: NOW, opener=opener)
+    return store, opener
+
+
+def test_request_device_code_parses_usercode_response() -> None:
+    calls: list[tuple[str, dict, float]] = []
+
+    def fake_json_opener(url, payload, *, timeout=30.0):
+        calls.append((url, dict(payload), timeout))
+        return {
+            "device_auth_id": "deviceauth-1",
+            "user_code": "ABCD-EFGHI",
+            "interval": "5",
+        }
+
+    code = request_device_code(json_opener=fake_json_opener)
+
+    assert code.device_auth_id == "deviceauth-1"
+    assert code.user_code == "ABCD-EFGHI"
+    assert code.interval == 5.0
+    assert code.verification_url == OAUTH_DEVICE_VERIFY_URL
+    assert calls == [
+        (OAUTH_DEVICE_USERCODE_URL, {"client_id": OAUTH_CLIENT_ID}, 30.0)
+    ]
+
+
+def test_run_device_login_polls_and_exchanges(tmp_path: Path) -> None:
+    store, token_opener = _device_store(tmp_path)
+    json_calls: list[str] = []
+    pending: list[Exception | dict] = [
+        OAuthHTTPError(403, "pending", "waiting"),
+        {
+            "authorization_code": "device-code",
+            "code_challenge": "challenge",
+            "code_verifier": "device-verifier",
+        },
+    ]
+
+    def fake_json_opener(url, payload, *, timeout=30.0):
+        json_calls.append(url)
+        if url == OAUTH_DEVICE_USERCODE_URL:
+            return {
+                "device_auth_id": "deviceauth-1",
+                "user_code": "ABCD-EFGHI",
+                "interval": "5",
+            }
+        item = pending.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    now = [0.0]
+    slept: list[float] = []
+    messages: list[str] = []
+
+    def fake_sleep(seconds: float) -> None:
+        slept.append(seconds)
+        now[0] += seconds
+
+    tokens = run_device_login(
+        store=store,
+        json_opener=fake_json_opener,
+        opener=token_opener,
+        notify=messages.append,
+        monotonic=lambda: now[0],
+        sleep=fake_sleep,
+        clock=lambda: NOW,
+        poll_interval=2.0,
+    )
+
+    assert tokens.account_id == "acct-1"
+    assert load_tokens(store.target()) is not None
+    assert any(OAUTH_DEVICE_VERIFY_URL in message for message in messages)
+    assert any("ABCD-EFGHI" in message for message in messages)
+    assert slept == [2.0]
+    assert json_calls == [
+        OAUTH_DEVICE_USERCODE_URL,
+        OAUTH_DEVICE_TOKEN_URL,
+        OAUTH_DEVICE_TOKEN_URL,
+    ]
+    assert token_opener.calls[0][1] == {
+        "grant_type": "authorization_code",
+        "client_id": OAUTH_CLIENT_ID,
+        "code": "device-code",
+        "redirect_uri": OAUTH_DEVICE_REDIRECT_URI,
+        "code_verifier": "device-verifier",
+    }
+
+
+def test_run_device_login_times_out(tmp_path: Path) -> None:
+    store, _ = _device_store(tmp_path)
+
+    def fake_json_opener(url, payload, *, timeout=30.0):
+        if url == OAUTH_DEVICE_USERCODE_URL:
+            return {
+                "device_auth_id": "deviceauth-1",
+                "user_code": "ABCD-EFGHI",
+                "interval": "5",
+            }
+        raise OAuthHTTPError(403, "pending", "waiting")
+
+    now = [0.0]
+
+    def fake_sleep(seconds: float) -> None:
+        now[0] += seconds
+
+    with pytest.raises(CodexAuthError, match="timed out"):
+        run_device_login(
+            store=store,
+            json_opener=fake_json_opener,
+            notify=lambda _message: None,
+            monotonic=lambda: now[0],
+            sleep=fake_sleep,
+            clock=lambda: NOW,
+            timeout=5.0,
+        )
+
+
+def test_prefer_device_login_on_ssh_and_headless_linux(monkeypatch) -> None:
+    for name in ("SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+
+    monkeypatch.setenv("SSH_CONNECTION", "1.2.3.4 5555 5.6.7.8 22")
+    assert prefer_device_login() is True
+
+    monkeypatch.delenv("SSH_CONNECTION")
+    monkeypatch.setattr("sora_agent.codex_auth.sys.platform", "linux")
+    assert prefer_device_login() is True
+
+    monkeypatch.setenv("DISPLAY", ":0")
+    assert prefer_device_login() is False

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import sys
 
 from ...model_catalog import (
     FALLBACK_CONTEXT_WINDOW,
@@ -214,7 +213,13 @@ def _configure_key(
 
 
 def _configure_oauth(kind: str, *, advanced: bool) -> None:
-    from ...codex_auth import CodexAuthError, CodexTokenStore, run_login
+    from ...codex_auth import (
+        CodexAuthError,
+        CodexTokenStore,
+        prefer_device_login,
+        run_device_login,
+        run_login,
+    )
 
     store = CodexTokenStore()
     try:
@@ -239,30 +244,29 @@ def _configure_oauth(kind: str, *, advanced: bool) -> None:
             f"{kind} will fail until you run `sora login {kind}`."
         )
         return
-    headless = (
-        sys.platform.startswith("linux")
-        and not os.getenv("DISPLAY")
-        and not os.getenv("WAYLAND_DISPLAY")
-    )
     method = prompts.select(
         "How should the browser callback reach SoraAgent?",
         [
+            ("Device code (open a URL and enter a one-time code)", "device"),
             ("Browser on this machine (localhost callback)", "browser"),
-            ("Remote or headless host (paste the callback URL)", "paste"),
+            ("Remote host (paste the callback URL)", "paste"),
         ],
-        default="paste" if headless else "browser",
+        default="device" if prefer_device_login() else "browser",
     )
     try:
-        tokens = run_login(
-            notify=ui.info,
-            open_browser=(method == "browser"),
-            manual=(method == "paste"),
-        )
+        if method == "device":
+            tokens = run_device_login(notify=ui.info)
+        else:
+            tokens = run_login(
+                notify=ui.info,
+                open_browser=(method == "browser"),
+                manual=(method == "paste"),
+            )
     except (CodexAuthError, KeyboardInterrupt) as exc:
         ui.warning(f"Codex sign-in failed: {exc}")
         ui.info(
-            f"You can retry later with `sora login {kind}` (add `--paste` on a "
-            "remote or headless host)."
+            f"You can retry later with `sora login {kind}` (add `--device` or "
+            "`--paste` on a remote or headless host)."
         )
         return
     identity = tokens.email or (

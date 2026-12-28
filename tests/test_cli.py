@@ -229,6 +229,62 @@ def test_login_paste_flag_uses_manual_flow(monkeypatch):
     assert "Signed in to Codex" in result.stdout
 
 
+def test_login_device_flag_uses_device_flow(monkeypatch):
+    from sora_agent import codex_auth
+
+    captured = {}
+
+    class FakeTokens:
+        email = "user@example.com"
+        account_id = "acct-1"
+        plan_type = "plus"
+
+    def fake_device_login(*, notify=None):
+        captured["device"] = True
+        return FakeTokens()
+
+    monkeypatch.setattr(codex_auth, "run_device_login", fake_device_login)
+    monkeypatch.setattr(
+        codex_auth,
+        "run_login",
+        lambda **kwargs: pytest.fail("unexpected browser login"),
+    )
+
+    result = _invoke("login", "codex", "--device")
+
+    assert result.exit_code == 0, result.stdout
+    assert captured["device"] is True
+    assert "Signed in to Codex" in result.stdout
+
+
+def test_login_auto_selects_device_flow_on_ssh(monkeypatch):
+    from sora_agent import codex_auth
+
+    called = {"device": False}
+
+    class FakeTokens:
+        email = "user@example.com"
+        account_id = "acct-1"
+        plan_type = "plus"
+
+    def fake_device_login(*, notify=None):
+        called["device"] = True
+        return FakeTokens()
+
+    monkeypatch.setenv("SSH_CONNECTION", "1.2.3.4 5555 5.6.7.8 22")
+    monkeypatch.setattr(codex_auth, "run_device_login", fake_device_login)
+    monkeypatch.setattr(
+        codex_auth,
+        "run_login",
+        lambda **kwargs: pytest.fail("unexpected browser login"),
+    )
+
+    result = _invoke("login", "codex")
+
+    assert result.exit_code == 0, result.stdout
+    assert called["device"] is True
+
+
 def test_set_key_points_codex_users_at_login():
     settings = recommended_settings()
     settings.provider.kind = "codex"

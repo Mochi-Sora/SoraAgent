@@ -1,10 +1,11 @@
 """ChatGPT/Codex OAuth sign-in for SoraAgent.
 
 SoraAgent owns its sign-in: ``sora login codex`` runs a PKCE browser flow
-against ``auth.openai.com`` and stores tokens in
-``~/.sora_agent/oauth/codex.json`` (mode 0600, atomic writes).  The Codex OAuth
-provider uses the stored access token with the ChatGPT Codex Responses backend
-and refreshes it through the same OAuth token endpoint when needed.
+against ``auth.openai.com`` (or a device-code flow on headless/SSH hosts) and
+stores tokens in ``~/.sora_agent/oauth/codex.json`` (mode 0600, atomic writes).
+The Codex OAuth provider uses the stored access token with the ChatGPT Codex
+Responses backend and refreshes it through the same OAuth token endpoint when
+needed.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ import hashlib
 import json
 import os
 import secrets
+import sys
 import tempfile
 import threading
 import time
@@ -37,9 +39,17 @@ OAUTH_ISSUER = "https://auth.openai.com"
 OAUTH_AUTHORIZE_URL = f"{OAUTH_ISSUER}/oauth/authorize"
 OAUTH_TOKEN_URL = f"{OAUTH_ISSUER}/oauth/token"
 OAUTH_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
-OAUTH_SCOPES = "openid profile email offline_access api"
+OAUTH_SCOPES = (
+    "openid profile email offline_access api.connectors.read api.connectors.invoke"
+)
+OAUTH_ORIGINATOR = "codex_cli_rs"
 OAUTH_CALLBACK_PATH = "/auth/callback"
 DEFAULT_CALLBACK_PORT = 1455
+OAUTH_DEVICE_VERIFY_URL = f"{OAUTH_ISSUER}/codex/device"
+OAUTH_DEVICE_USERCODE_URL = f"{OAUTH_ISSUER}/api/accounts/deviceauth/usercode"
+OAUTH_DEVICE_TOKEN_URL = f"{OAUTH_ISSUER}/api/accounts/deviceauth/token"
+OAUTH_DEVICE_REDIRECT_URI = f"{OAUTH_ISSUER}/deviceauth/callback"
+DEVICE_LOGIN_TIMEOUT_SECONDS = 900.0
 TOKEN_REFRESH_SKEW_SECONDS = 300.0
 AUTH_FILE_ENV = "SORA_CODEX_AUTH_FILE"
 CALLBACK_PORT_ENV = "SORA_CODEX_CALLBACK_PORT"
@@ -57,6 +67,16 @@ class OAuthHTTPError(CodexAuthError):
         self.code = code or ""
         detail = f" ({self.code})" if self.code else ""
         super().__init__(message or f"OAuth request failed with HTTP {status}{detail}")
+
+
+@dataclass
+class DeviceCode:
+    """One-time code for the device-code sign-in flow."""
+
+    device_auth_id: str
+    user_code: str
+    interval: float = 5.0
+    verification_url: str = OAUTH_DEVICE_VERIFY_URL
 
 
 @dataclass
@@ -381,20 +401,34 @@ def clear_tokens(path: str | Path | None = None) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _post_form(
-    url: str, fields: Mapping[str, Any], *, timeout: float = 30.0
+def _parse_oauth_error(raw: str, status: int) -> OAuthHTTPError:
+    code = ""
+    message = ""
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        parsed = None
+    if isinstance(parsed, dict):
+        error = parsed.get("error")
+        if isinstance(error, dict):
+            code = str(error.get("code") or error.get("type") or "")
+            message = str(error.get("message") or "")
+        elif error:
+            code = str(error)
+        message = str(
+            parsed.get("error_description")
+            or parsed.get("message")
+            or message
+            or raw[:200]
+        )
+    else:
+        message = raw[:200]
+    return OAuthHTTPError(status, code, message)
+
+
+def _send_json_request(
+    request: urllib.request.Request, timeout: float
 ) -> dict[str, Any]:
-    body = urlencode(fields).encode("utf-8")
-    request = urllib.request.Request(
-        url,
-        data=body,
-        headers={
-            "Content-Type": "application/x-www-form-urlencoded",
-            "Accept": "application/json",
-            "User-Agent": "sora-agent",
-        },
-        method="POST",
-    )
     try:
         with urlopen(request, timeout) as response:
             raw = response.read().decode("utf-8", "replace")
@@ -404,28 +438,7 @@ def _post_form(
             raw = exc.read().decode("utf-8", "replace")
         except Exception:  # noqa: BLE001 - best-effort error detail
             raw = ""
-        code = ""
-        message = ""
-        try:
-            parsed = json.loads(raw)
-        except ValueError:
-            parsed = None
-        if isinstance(parsed, dict):
-            error = parsed.get("error")
-            if isinstance(error, dict):
-                code = str(error.get("code") or error.get("type") or "")
-                message = str(error.get("message") or "")
-            elif error:
-                code = str(error)
-            message = str(
-                parsed.get("error_description")
-                or parsed.get("message")
-                or message
-                or raw[:200]
-            )
-        else:
-            message = raw[:200]
-        raise OAuthHTTPError(exc.code, code, message) from exc
+        raise _parse_oauth_error(raw, exc.code) from exc
     except (OSError, TimeoutError) as exc:
         raise CodexAuthError(f"Codex sign-in request failed: {exc}") from exc
     try:
@@ -444,6 +457,41 @@ def _post_form(
         )
         raise OAuthHTTPError(400, code, message)
     return payload
+
+
+def _post_form(
+    url: str, fields: Mapping[str, Any], *, timeout: float = 30.0
+) -> dict[str, Any]:
+    body = urlencode(fields).encode("utf-8")
+    request = urllib.request.Request(
+        url,
+        data=body,
+        headers={
+            "Content-Type": "application/x-www-form-urlencoded",
+            "Accept": "application/json",
+            "User-Agent": "sora-agent",
+        },
+        method="POST",
+    )
+    return _send_json_request(request, timeout)
+
+
+def _post_json(
+    url: str, payload: Mapping[str, Any], *, timeout: float = 30.0
+) -> dict[str, Any]:
+    body = json.dumps(payload).encode("utf-8")
+    request = urllib.request.Request(
+        url,
+        data=body,
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": "sora-agent",
+            "originator": OAUTH_ORIGINATOR,
+        },
+        method="POST",
+    )
+    return _send_json_request(request, timeout)
 
 
 class CodexTokenStore:
@@ -563,6 +611,7 @@ def build_authorize_url(
         ("state", state),
         ("id_token_add_organizations", "true"),
         ("codex_cli_simplified_flow", "true"),
+        ("originator", OAUTH_ORIGINATOR),
     ]
     return f"{OAUTH_AUTHORIZE_URL}?{urlencode(params)}"
 
@@ -591,6 +640,152 @@ def exchange_code(
             "Codex sign-in response did not include a ChatGPT account id."
         )
     return tokens
+
+
+def request_device_code(
+    *,
+    json_opener: Callable[..., dict[str, Any]] | None = None,
+    timeout: float = 30.0,
+) -> DeviceCode:
+    """Request a one-time device code from the Codex auth service."""
+    opener = json_opener or _post_json
+    try:
+        payload = opener(
+            OAUTH_DEVICE_USERCODE_URL,
+            {"client_id": OAUTH_CLIENT_ID},
+            timeout=timeout,
+        )
+    except OAuthHTTPError as exc:
+        if exc.status == 404:
+            raise CodexAuthError(
+                "Codex device-code sign-in is not enabled for this server. "
+                "Use `sora login codex --paste` instead."
+            ) from exc
+        raise
+    device_auth_id = str(payload.get("device_auth_id") or "").strip()
+    user_code = str(
+        payload.get("user_code") or payload.get("usercode") or ""
+    ).strip()
+    if not device_auth_id or not user_code:
+        raise CodexAuthError("Codex device sign-in returned an invalid response.")
+    raw_interval = payload.get("interval", 5)
+    try:
+        interval = max(1.0, float(raw_interval))
+    except (TypeError, ValueError):
+        interval = 5.0
+    return DeviceCode(
+        device_auth_id=device_auth_id,
+        user_code=user_code,
+        interval=interval,
+    )
+
+
+def poll_device_code(
+    device: DeviceCode,
+    *,
+    timeout: float = DEVICE_LOGIN_TIMEOUT_SECONDS,
+    poll_interval: float | None = None,
+    json_opener: Callable[..., dict[str, Any]] | None = None,
+    monotonic: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+    request_timeout: float = 30.0,
+) -> dict[str, str]:
+    """Poll until the user approves the device code; return code and verifier."""
+    opener = json_opener or _post_json
+    delay = (
+        max(0.0, float(poll_interval))
+        if poll_interval is not None
+        else device.interval
+    )
+    started = monotonic()
+    while True:
+        try:
+            payload = opener(
+                OAUTH_DEVICE_TOKEN_URL,
+                {
+                    "device_auth_id": device.device_auth_id,
+                    "user_code": device.user_code,
+                },
+                timeout=request_timeout,
+            )
+        except OAuthHTTPError as exc:
+            if exc.status not in {403, 404}:
+                raise
+            remaining = timeout - (monotonic() - started)
+            if remaining <= 0:
+                raise CodexAuthError(
+                    "Codex device sign-in timed out. Run `sora login codex` again."
+                ) from exc
+            sleep(min(delay, remaining))
+            continue
+        authorization_code = str(payload.get("authorization_code") or "").strip()
+        code_verifier = str(payload.get("code_verifier") or "").strip()
+        if not authorization_code or not code_verifier:
+            raise CodexAuthError(
+                "Codex device sign-in returned an invalid response."
+            )
+        return {
+            "authorization_code": authorization_code,
+            "code_verifier": code_verifier,
+        }
+
+
+def run_device_login(
+    *,
+    store: CodexTokenStore | None = None,
+    timeout: float = DEVICE_LOGIN_TIMEOUT_SECONDS,
+    poll_interval: float | None = None,
+    notify: Callable[[str], None] | None = None,
+    opener: Callable[..., dict[str, Any]] | None = None,
+    json_opener: Callable[..., dict[str, Any]] | None = None,
+    exchange_timeout: float = 30.0,
+    clock: Callable[[], float] = time.time,
+    monotonic: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> CodexTokens:
+    """Run the device-code flow (for headless/SSH hosts) and save the tokens."""
+    say = notify or (lambda message: print(message))
+    token_store = store or CodexTokenStore(opener=opener, clock=clock)
+    device = request_device_code(json_opener=json_opener)
+    say("Open this URL in your browser and sign in with ChatGPT/Codex:")
+    say(device.verification_url)
+    say(f"Enter this one-time code (expires in 15 minutes): {device.user_code}")
+    say("Waiting for sign-in approval...")
+    try:
+        result = poll_device_code(
+            device,
+            timeout=timeout,
+            poll_interval=poll_interval,
+            json_opener=json_opener,
+            monotonic=monotonic,
+            sleep=sleep,
+        )
+    except KeyboardInterrupt:
+        raise CodexAuthError("Codex sign-in cancelled.") from None
+    tokens = exchange_code(
+        result["authorization_code"],
+        code_verifier=result["code_verifier"],
+        redirect_uri=OAUTH_DEVICE_REDIRECT_URI,
+        opener=opener or token_store.opener,
+        timeout=exchange_timeout,
+        clock=clock,
+    )
+    token_store.save(tokens)
+    return tokens
+
+
+def prefer_device_login() -> bool:
+    """Return True on SSH sessions and headless Linux hosts."""
+    if any(
+        os.getenv(name, "").strip()
+        for name in ("SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY")
+    ):
+        return True
+    return (
+        sys.platform.startswith("linux")
+        and not os.getenv("DISPLAY", "").strip()
+        and not os.getenv("WAYLAND_DISPLAY", "").strip()
+    )
 
 
 def _callback_port(port: int | None) -> int:

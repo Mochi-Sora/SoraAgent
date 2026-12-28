@@ -7,7 +7,7 @@
 <p align="center"><strong>The self-hosted agent runtime that stays small, explicit, and yours.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/Mochi-Sora/SoraAgent/releases"><img src="https://img.shields.io/badge/version-0.5.12-1f6feb" alt="Version 0.5.12"></a>
+  <a href="https://github.com/Mochi-Sora/SoraAgent/releases"><img src="https://img.shields.io/badge/version-0.5.13-1f6feb" alt="Version 0.5.13"></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.11%2B-3776ab" alt="Python 3.11+"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-2ea44f" alt="AGPL-3.0-only"></a>
   <a href="https://github.com/Mochi-Sora/SoraAgent-Benchmarks"><img src="https://img.shields.io/badge/live%20benchmark%20%C2%B7%200.5.4-90.6%2F100-6f42c1" alt="Live benchmark 90.6/100 on SoraAgent 0.5.4"></a>
@@ -157,13 +157,13 @@ No model key yet? Choose the offline mock provider in setup and try the full loo
 **macOS / Linux**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.12/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.13/install.sh | bash
 ```
 
 **Windows (PowerShell)**
 
 ```powershell
-irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.12/install.ps1 | iex
+irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.13/install.ps1 | iex
 ```
 
 Windows PowerShell 5.1 or newer; installs per-user. The macOS/Linux installer
@@ -188,7 +188,7 @@ SoraDesk can be used alongside Telegram or any other channel. Pass `--with-bridg
 `SORA_BRIDGE=install|skip`) to pre-answer the bridge prompt, for example:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.12/install.sh \
+curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.13/install.sh \
   | bash -s -- --mode recommended --with-bridge
 ```
 
@@ -220,28 +220,28 @@ Common options:
 
 ```bash
 # Install and start Recommended Setup (everything on)
-curl -fsSL .../v0.5.12/install.sh | bash -s -- --mode recommended
+curl -fsSL .../v0.5.13/install.sh | bash -s -- --mode recommended
 
 # Install and start Advanced Setup (optional subsystems off)
-curl -fsSL .../v0.5.12/install.sh | bash -s -- --mode advanced
+curl -fsSL .../v0.5.13/install.sh | bash -s -- --mode advanced
 
 # Install only; run `sora setup` yourself later
-curl -fsSL .../v0.5.12/install.sh | bash -s -- --no-setup
+curl -fsSL .../v0.5.13/install.sh | bash -s -- --no-setup
 
 # Do not touch system packages; fail if a prerequisite is missing
-curl -fsSL .../v0.5.12/install.sh | bash -s -- --no-deps
+curl -fsSL .../v0.5.13/install.sh | bash -s -- --no-deps
 
 # Core package only (no optional extras; no `sora` wizard)
-curl -fsSL .../v0.5.12/install.sh | SORA_EXTRAS=none bash
+curl -fsSL .../v0.5.13/install.sh | SORA_EXTRAS=none bash
 
 # Select a branch or release tag (the v prefix is optional)
-curl -fsSL .../v0.5.12/install.sh | bash -s -- --version main
+curl -fsSL .../v0.5.13/install.sh | bash -s -- --version main
 
 # Install from a local checkout
 ./install.sh --source .
 
 # Uninstall (add --purge to delete ~/.sora_agent data as well)
-curl -fsSL .../v0.5.12/install.sh | bash -s -- --uninstall
+curl -fsSL .../v0.5.13/install.sh | bash -s -- --uninstall
 ```
 
 On Windows, set options through environment variables before `irm ... | iex`
@@ -249,8 +249,8 @@ On Windows, set options through environment variables before `irm ... | iex`
 parameters:
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.12/install.ps1))) -Mode recommended
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.12/install.ps1))) -Version main -NoSetup
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.13/install.ps1))) -Mode recommended
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.5.13/install.ps1))) -Version main -NoSetup
 ```
 
 | Option | Environment variable | Default |
@@ -535,15 +535,18 @@ and `sora doctor` shows the account and token state. Tokens are stored in
 path with `SORA_CODEX_AUTH_FILE`), refresh automatically, and are never written
 to `config.json` or `secrets.env`.
 
-On a remote host such as a VPS, the browser callback cannot reach the remote
-`localhost`. Use `sora login codex --paste`: open the printed URL in a browser
-on your own machine, then paste the full
-`http://localhost:1455/auth/callback?code=...&state=...` URL from the browser's
-address bar back into the terminal (`state` is verified and the code is
-exchanged from the VPS). Alternatively, forward the callback port
-(`ssh -L 1455:127.0.0.1:1455 <host>`) and run `sora login codex --no-browser`
-in that session. The setup wizard asks which method to use and preselects
-paste on a headless Linux host.
+On a remote host such as a VPS or an SSH session, the browser callback cannot
+reach the remote `localhost`. On SSH sessions and headless Linux hosts,
+`sora login codex` automatically uses device-code sign-in (also forced with
+`sora login codex --device` or `--device-auth`): open
+`https://auth.openai.com/codex/device` in your browser, enter the printed
+one-time code, and SoraAgent saves the tokens once you approve. Two manual
+fallbacks are available: `sora login codex --paste` prints the browser URL and
+reads the full `http://localhost:1455/auth/callback?code=...&state=...` URL
+from the browser's address bar (verifying `state` before exchanging the code),
+or forward the callback port (`ssh -L 1455:127.0.0.1:1455 <host>`) and run
+`sora login codex --no-browser` in that session. The setup wizard offers device,
+browser, and paste methods and defaults to device on headless hosts.
 
 The provider uses the ChatGPT Codex
 Responses backend (`https://chatgpt.com/backend-api/codex`) with bearer auth,
