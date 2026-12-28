@@ -708,6 +708,14 @@ def default_provider(
     kind = kind.lower()
     if kind in {"mock", "demo"}:
         return MockProvider()
+    if kind in {"codex", "codex-oauth"}:
+        from .providers_codex import CodexOAuthProvider
+
+        return CodexOAuthProvider(
+            model=model,
+            base_url=base_url,
+            timeout=timeout,
+        )
     if kind in {"openai", "azure"}:
         resolved_model = model or os.getenv("OPENAI_MODEL", "gpt-5.4-mini")
         resolved_key = _required_key("OpenAI", api_key, "OPENAI_API_KEY")

@@ -6,8 +6,14 @@ import json
 import urllib.request
 from typing import Any
 
+from ..providers import Message
 from .config import MemoryConfig
 from .net import ssl_context
+
+_WAKE_SYSTEM_PROMPT = (
+    "You review a memory-consolidation report. Propose only "
+    "bounded, reversible changes. Do not invent facts."
+)
 
 
 class WakeUnavailable(RuntimeError):
@@ -27,10 +33,7 @@ class OpenAIWakeGate:
             "messages": [
                 {
                     "role": "system",
-                    "content": (
-                        "You review a memory-consolidation report. Propose only "
-                        "bounded, reversible changes. Do not invent facts."
-                    ),
+                    "content": _WAKE_SYSTEM_PROMPT,
                 },
                 {"role": "user", "content": prompt},
             ],
@@ -55,6 +58,21 @@ class OpenAIWakeGate:
             raise WakeUnavailable("wake model returned no choices")
         message = choices[0].get("message", {})
         return str(message.get("content") or "")
+
+
+class ProviderWakeGate:
+    """Wake-gate call through a native provider (for example Codex OAuth)."""
+
+    def __init__(self, provider: Any) -> None:
+        self.provider = provider
+
+    def __call__(self, report: dict[str, Any]) -> str:
+        messages = [
+            Message("system", _WAKE_SYSTEM_PROMPT),
+            Message("user", _prompt(report)),
+        ]
+        turn = self.provider.complete_turn(messages, [])
+        return str(turn.text or "")
 
 
 def _prompt(report: dict[str, Any]) -> str:

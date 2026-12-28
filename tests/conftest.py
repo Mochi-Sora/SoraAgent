@@ -13,3 +13,4 @@ def _disable_default_memory(monkeypatch, tmp_path):
     # Never read or write the developer's real ~/.sora_agent configuration.
     monkeypatch.setenv("SORA_CONFIG", str(tmp_path / "config.json"))
     monkeypatch.setenv("SORA_SECRETS", str(tmp_path / "secrets.env"))
+    monkeypatch.setenv("SORA_CODEX_AUTH_FILE", str(tmp_path / "codex-auth.json"))

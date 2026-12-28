@@ -5,7 +5,9 @@ from __future__ import annotations
 import pytest
 
 from sora_agent.memory.config import MemoryConfig
+from sora_agent.memory.wake import ProviderWakeGate
 from sora_agent.providers import MockProvider, ProviderConfigError
+from sora_agent.providers_codex import CodexOAuthProvider, CodexVisionDescriber
 from sora_agent.runtime_setup import (
     approval_mode,
     build_calendar,
@@ -119,6 +121,29 @@ def test_build_file_understander_selects_qwen4_max_vision():
     assert understander is not None
     assert understander.vision is not None
     assert understander.vision.config.model == "qwen4-max"
+
+
+def test_build_file_understander_selects_codex_vision_describer():
+    settings = recommended_settings()
+    settings.provider.kind = "codex"
+    settings.provider.model = "gpt-6.3-astra"
+
+    understander = build_file_understander(settings, secrets={})
+
+    assert understander is not None
+    assert isinstance(understander.vision, CodexVisionDescriber)
+    assert understander.vision.model == "gpt-6.3-astra"
+
+
+def test_build_provider_supports_codex_without_an_api_key():
+    settings = recommended_settings()
+    settings.provider.kind = "codex"
+    settings.provider.model = "gpt-6.3-astra"
+
+    provider = build_provider(settings, {})
+
+    assert isinstance(provider, CodexOAuthProvider)
+    assert provider.model == "gpt-6.3-astra"
 
 
 def test_build_file_understander_skips_auto_vision_for_responses_only_model():
@@ -475,6 +500,60 @@ def test_memory_hook_uses_the_configured_root(monkeypatch, tmp_path):
         assert hook.config.root == tmp_path / "memory"
         assert hook.config.enabled is True
         assert hook.config.wake_model == ""
+    finally:
+        hook.close()
+
+
+def test_memory_wake_uses_provider_gate_for_codex(monkeypatch, tmp_path):
+    settings = recommended_settings()
+    settings.provider.kind = "codex"
+    settings.provider.model = "gpt-6.3-astra"
+    settings.features.memory = MemorySettings(
+        enabled=True,
+        sidecar=False,
+        auto_download=False,
+        dream=False,
+        backup=False,
+        wake=True,
+    )
+    settings.paths.memory_root = str(tmp_path / "memory")
+    monkeypatch.setenv("SORA_MEMORY", "1")
+    monkeypatch.delenv("SORA_MEMORY_WAKE_MODEL", raising=False)
+
+    hook = build_memory(settings, identity=None, secrets={})
+
+    assert hook is not None
+    try:
+        assert isinstance(hook._wake, ProviderWakeGate)
+        provider = hook._wake.provider
+        assert isinstance(provider, CodexOAuthProvider)
+        assert provider.model == "gpt-6.3-astra"
+    finally:
+        hook.close()
+
+
+def test_memory_wake_codex_honours_wake_model_override(monkeypatch, tmp_path):
+    settings = recommended_settings()
+    settings.provider.kind = "codex"
+    settings.provider.model = "gpt-6.3-astra"
+    settings.features.memory = MemorySettings(
+        enabled=True,
+        sidecar=False,
+        auto_download=False,
+        dream=False,
+        backup=False,
+        wake=True,
+    )
+    settings.paths.memory_root = str(tmp_path / "memory")
+    monkeypatch.setenv("SORA_MEMORY", "1")
+    monkeypatch.setenv("SORA_MEMORY_WAKE_MODEL", "gpt-6.2-sol")
+
+    hook = build_memory(settings, identity=None, secrets={})
+
+    assert hook is not None
+    try:
+        assert isinstance(hook._wake, ProviderWakeGate)
+        assert hook._wake.provider.model == "gpt-6.2-sol"
     finally:
         hook.close()
 

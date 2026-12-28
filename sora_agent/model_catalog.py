@@ -45,6 +45,9 @@ class ProviderInfo:
     default_base_url: str | None
     models: tuple[ModelInfo, ...]
     needs_base_url: bool = False
+    #: True for providers authenticated through `sora login <provider>`
+    #: (for example Codex OAuth) rather than an API-key environment variable.
+    oauth: bool = False
 
     def model(self, model_id: str) -> ModelInfo | None:
         folded = model_id.strip().lower()
@@ -243,6 +246,95 @@ PROVIDERS: tuple[ProviderInfo, ...] = (
         ),
     ),
     ProviderInfo(
+        id="codex",
+        label="Codex (ChatGPT sign-in)",
+        key_env="",
+        model_env="SORA_CODEX_MODEL",
+        base_env="SORA_CODEX_BASE_URL",
+        default_model="gpt-6.3-astra",
+        default_base_url="https://chatgpt.com/backend-api/codex",
+        oauth=True,
+        models=(
+            ModelInfo(
+                "gpt-6.3-astra",
+                272_000,
+                "GPT-6.3 Astra",
+                vision=True,
+                api="responses",
+            ),
+            ModelInfo(
+                "gpt-6.2-astra",
+                272_000,
+                "GPT-6.2 Astra",
+                vision=True,
+                api="responses",
+            ),
+            ModelInfo(
+                "gpt-6.2-sol",
+                500_000,
+                "GPT-6.2 Sol",
+                vision=True,
+                api="responses",
+            ),
+            ModelInfo(
+                "gpt-6.1-terra",
+                500_000,
+                "GPT-6.1 Terra",
+                vision=True,
+                api="responses",
+            ),
+            ModelInfo(
+                "gpt-6.1-sol",
+                500_000,
+                "GPT-6.1 Sol",
+                vision=True,
+                api="responses",
+            ),
+            ModelInfo(
+                "gpt-6-astra",
+                272_000,
+                "GPT-6 Astra",
+                vision=True,
+                api="responses",
+            ),
+            ModelInfo(
+                "gpt-6-sol",
+                272_000,
+                "GPT-6 Sol",
+                vision=True,
+                api="responses",
+            ),
+            ModelInfo(
+                "gpt-6-luna",
+                272_000,
+                "GPT-6 Luna",
+                vision=True,
+                api="responses",
+            ),
+            ModelInfo(
+                "gpt-5.6-sol",
+                272_000,
+                "GPT-5.6 Sol",
+                vision=True,
+                api="responses",
+            ),
+            ModelInfo(
+                "gpt-5.6-terra",
+                272_000,
+                "GPT-5.6 Terra",
+                vision=True,
+                api="responses",
+            ),
+            ModelInfo(
+                "gpt-5.6-luna",
+                272_000,
+                "GPT-5.6 Luna",
+                vision=True,
+                api="responses",
+            ),
+        ),
+    ),
+    ProviderInfo(
         id="custom",
         label="Custom OpenAI-compatible",
         key_env="SORA_CUSTOM_API_KEY",
@@ -260,21 +352,28 @@ _ALIASES = {
     "azure": "openai",
     "dashscope": "qwen",
     "ds": "deepseek",
+    "codex-oauth": "codex",
     "openai-compatible": "custom",
 }
 
 
+def canonical_kind(kind: str) -> str:
+    """Return the canonical provider id for *kind*, resolving aliases."""
+    folded = str(kind or "").strip().lower()
+    return _ALIASES.get(folded, folded)
+
+
 def is_provider_kind(kind: str) -> bool:
     """Return whether *kind* names a supported provider (or alias/mock)."""
-    folded = str(kind or "").strip().lower()
-    return folded in {"mock", "demo"} or folded in _BY_ID or folded in _ALIASES
+    folded = canonical_kind(kind)
+    return folded in {"mock", "demo"} or folded in _BY_ID
 
 
 def provider_info(kind: str) -> ProviderInfo | None:
-    folded = str(kind or "").strip().lower()
+    folded = canonical_kind(kind)
     if folded in {"mock", "demo"}:
         return MOCK_PROVIDER
-    return _BY_ID.get(_ALIASES.get(folded, folded))
+    return _BY_ID.get(folded)
 
 
 def providers() -> tuple[ProviderInfo, ...]:

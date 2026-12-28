@@ -177,6 +177,9 @@ def _configure_key(
     info = provider_info(kind)
     if info is None:
         return
+    if info.oauth:
+        _configure_oauth(info.id, advanced=advanced)
+        return
     env_key = os.getenv(info.key_env, "").strip()
     stored = secrets.get(info.key_env, "").strip()
     if env_key:
@@ -207,6 +210,44 @@ def _configure_key(
             "No API key provided. The provider will fail until you set "
             f"{info.key_env} or run `sora set-key`."
         )
+
+
+def _configure_oauth(kind: str, *, advanced: bool) -> None:
+    from ...codex_auth import CodexAuthError, CodexTokenStore, run_login
+
+    store = CodexTokenStore()
+    try:
+        tokens = store.load()
+    except CodexAuthError as exc:
+        ui.warning(str(exc))
+        tokens = None
+    if tokens is not None:
+        identity = tokens.email or (
+            f"{tokens.account_id[:8]}…" if tokens.account_id else "signed in"
+        )
+        ui.info(f"Signed in to Codex as {identity}.")
+        if not advanced:
+            return
+        if not prompts.confirm(
+            "Sign in again and replace the saved Codex sign-in?",
+            default=False,
+        ):
+            return
+    if not prompts.confirm("Sign in with ChatGPT/Codex now?", default=True):
+        ui.warning(
+            f"{kind} will fail until you run `sora login {kind}`."
+        )
+        return
+    try:
+        tokens = run_login(notify=ui.info)
+    except (CodexAuthError, KeyboardInterrupt) as exc:
+        ui.warning(f"Codex sign-in failed: {exc}")
+        ui.info(f"You can retry later with `sora login {kind}`.")
+        return
+    identity = tokens.email or (
+        f"{tokens.account_id[:8]}…" if tokens.account_id else "signed in"
+    )
+    ui.success(f"Signed in to Codex as {identity}.")
 
 
 def _test_provider(settings: Settings, secrets: dict[str, str]) -> None:

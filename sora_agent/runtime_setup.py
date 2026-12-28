@@ -16,6 +16,7 @@ from typing import Any
 from .model_catalog import (
     FALLBACK_CONTEXT_WINDOW,
     base_env,
+    canonical_kind,
     default_base_url,
     default_model,
     is_provider_kind,
@@ -93,11 +94,7 @@ def provider_kind(settings: Settings) -> str:
 
 
 def _catalog_kind(kind: str) -> str:
-    return {
-        "azure": "openai",
-        "ds": "deepseek",
-        "dashscope": "qwen",
-    }.get(kind, kind)
+    return canonical_kind(kind)
 
 
 def effective_model(settings: Settings) -> str:
@@ -405,6 +402,7 @@ def build_memory(
     wake_model = ""
     wake_base_url = ""
     wake_api_key = ""
+    wake_gate = None
     if memory.wake and provider in _OPENAI_COMPATIBLE:
         candidate = (
             os.getenv("SORA_MEMORY_WAKE_MODEL", "").strip()
@@ -416,6 +414,18 @@ def build_memory(
             wake_model = candidate
             wake_base_url = openai_compatible_base(settings) or ""
             wake_api_key = resolve_api_key(settings, secrets)
+    if memory.wake and _catalog_kind(provider) == "codex":
+        from .memory.wake import ProviderWakeGate
+
+        wake_model_name = (
+            os.getenv("SORA_MEMORY_WAKE_MODEL", "").strip()
+            or effective_model(settings)
+        )
+        wake_gate = ProviderWakeGate(
+            build_provider(
+                settings, secrets, kind="codex", model=wake_model_name
+            )
+        )
 
     config = MemoryConfig.from_settings(
         memory.__dict__,
@@ -441,6 +451,7 @@ def build_memory(
         identity=identity,
         auto_dream=config.dream_auto if auto_dream is None else auto_dream,
         tool_result_budget=settings.limits.max_tool_result_chars,
+        wake=wake_gate,
     )
 
 
@@ -470,17 +481,24 @@ def build_file_understander(
         or files.vision_model
         or _default_vision_model(effective_kind, effective_model)
     )
-    vision = None
+    vision: Any = None
     if vision_model:
-        base_url = _vision_base_url(settings, effective_kind)
-        if base_url:
-            vision = VisionDescriber(
-                VisionConfig(
-                    model=vision_model,
-                    base_url=base_url,
-                    api_key=_vision_api_key(settings, secrets, effective_kind),
+        if _catalog_kind(effective_kind) == "codex" and not os.getenv(
+            "SORA_VISION_BASE_URL", ""
+        ).strip():
+            from .providers_codex import CodexVisionDescriber
+
+            vision = CodexVisionDescriber(model=vision_model)
+        else:
+            base_url = _vision_base_url(settings, effective_kind)
+            if base_url:
+                vision = VisionDescriber(
+                    VisionConfig(
+                        model=vision_model,
+                        base_url=base_url,
+                        api_key=_vision_api_key(settings, secrets, effective_kind),
+                    )
                 )
-            )
 
     return FileUnderstander(
         enabled=True,
@@ -504,7 +522,11 @@ def _default_vision_model(kind: str, model: str) -> str | None:
     catalog_kind = _catalog_kind(kind)
     item = model_info(catalog_kind, model)
     if item is not None:
-        return model if item.vision and item.api == "chat" else None
+        if not item.vision:
+            return None
+        if item.api == "chat" or catalog_kind == "codex":
+            return model
+        return None
     if catalog_kind == "openai":
         folded = model.lower()
         if folded.startswith(("gpt-4o", "gpt-4.1", "gpt-5", "gpt-6")):

@@ -56,6 +56,29 @@ _CHANNEL_CREDENTIAL_KEYS: dict[str, tuple[str, ...]] = {
 }
 
 
+def _oauth_status(kind: str) -> str:
+    from ..codex_auth import CodexAuthError, CodexTokenStore
+
+    try:
+        tokens = CodexTokenStore().load()
+    except CodexAuthError as exc:
+        return f"unreadable — {exc}"
+    if tokens is None:
+        return f"not signed in — run `sora login {kind}`"
+    identity = tokens.email or (
+        f"{tokens.account_id[:8]}…" if tokens.account_id else "signed in"
+    )
+    plan = f", {tokens.plan_type}" if tokens.plan_type else ""
+    expired = tokens.is_expired()
+    if not expired:
+        state = "active"
+    elif tokens.refresh_token:
+        state = "refresh due"
+    else:
+        state = "expired — run `sora login codex`"
+    return f"{identity}{plan} ({state})"
+
+
 def run_doctor(settings: Settings | None, secrets: dict[str, str]) -> int:
     ui.banner("Sora", "☁️", _version(), "Health check")
     if settings is None:
@@ -79,27 +102,32 @@ def run_doctor(settings: Settings | None, secrets: dict[str, str]) -> int:
             ("Secrets", str(secrets_path())),
         ],
     )
-    ui.kv_table(
-        "Model",
-        [
-            ("Provider", provider_label(settings)),
-            ("Model", settings.provider.model),
-            ("Temperature", f"{settings.provider.temperature:g}"),
-            (
-                "Context window",
-                format_tokens(settings.provider.context_window),
-            ),
-            ("Base URL", settings.provider.base_url or "(provider default)"),
+    model_rows = [
+        ("Provider", provider_label(settings)),
+        ("Model", settings.provider.model),
+        ("Temperature", f"{settings.provider.temperature:g}"),
+        (
+            "Context window",
+            format_tokens(settings.provider.context_window),
+        ),
+        ("Base URL", settings.provider.base_url or "(provider default)"),
+    ]
+    if info is not None and info.oauth:
+        model_rows.append(("Sign-in", _oauth_status(info.id)))
+    else:
+        model_rows.append(
             (
                 "API key",
                 "(not required)"
                 if kind in {"mock", "demo"}
                 else (
-                    "environment" if env_key else ("saved" if saved_key else "MISSING")
+                    "environment"
+                    if env_key
+                    else ("saved" if saved_key else "MISSING")
                 ),
-            ),
-        ],
-    )
+            )
+        )
+    ui.kv_table("Model", model_rows)
     memory_on = feature_enabled(settings, "memory", "SORA_MEMORY")
     sections = prompt_sections(memory=memory_on)
     prompt_rows = [("base", f"{len(SYSTEM_PROMPT)} chars")]
@@ -341,6 +369,19 @@ def _warnings(
         info = provider_info(kind)
         if info is None:
             problems.append(f"Provider kind {kind!r} is not supported.")
+        elif info.oauth:
+            from ..codex_auth import CodexAuthError, CodexTokenStore
+
+            try:
+                tokens = CodexTokenStore().load()
+            except CodexAuthError:
+                tokens = None
+            if tokens is None or (
+                tokens.is_expired() and not tokens.refresh_token
+            ):
+                problems.append(
+                    f"Codex OAuth sign-in is not configured (run `sora login {info.id}`)."
+                )
         elif (
             info.key_env
             and not os.getenv(info.key_env, "").strip()

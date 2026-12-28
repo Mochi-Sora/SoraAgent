@@ -73,7 +73,7 @@
 ## Why SoraAgent
 
 - **Small core, explicit edges.** The loop is readable; safety and quality live in gates you can inspect.
-- **Model freedom.** Use OpenAI, Azure, DeepSeek, Qwen, or any OpenAI-compatible endpoint.
+- **Model freedom.** Use OpenAI, Azure, DeepSeek, Qwen, any OpenAI-compatible endpoint, or sign in with Codex (ChatGPT OAuth).
 - **Chat-native.** One agent, ten transports, one persistent memory.
 - **State that survives.** Identity, conversation state, daily memory, and a dreaming consolidation pass.
 - **Own the stack.** Local files, local process, AGPL-3.0-only.
@@ -377,6 +377,7 @@ sora chat                              # local terminal chat
 sora run "expedite PO-1234"            # one task, then exit
 sora gateway start                     # chat gateway in the background
 sora doctor                            # configuration and safety check
+sora login codex                       # optional: ChatGPT/Codex OAuth provider
 ```
 
 `SORA_CONFIG` and `SORA_SECRETS` can point at different files; the defaults are
@@ -486,7 +487,7 @@ are preserved. See [Tools](#tools).
 ```python
 from sora_agent.providers import default_provider
 
-provider = default_provider("openai")   # also: azure, deepseek, qwen, mock
+provider = default_provider("openai")   # also: azure, deepseek, qwen, codex, mock
 ```
 
 | Kind | Backend | Required env |
@@ -495,6 +496,7 @@ provider = default_provider("openai")   # also: azure, deepseek, qwen, mock
 | `openai` / `azure` | OpenAI chat completions, or the Responses API when the model requires it | `OPENAI_API_KEY` (plus optional `OPENAI_MODEL`, default `gpt-5.4-mini`, and `OPENAI_BASE_URL`) |
 | `deepseek` / `ds` | DeepSeek | `DEEPSEEK_API_KEY` (optional `DEEPSEEK_MODEL`, default `deepseek-flash`) |
 | `qwen` / `dashscope` | DashScope compatible mode | `DASHSCOPE_API_KEY` (optional `QWEN_MODEL`, default `qwen3.7-plus`) |
+| `codex` / `codex-oauth` | ChatGPT/Codex sign-in over the Codex Responses backend | `sora login codex` (no API-key env; optional `SORA_CODEX_MODEL`, default `gpt-6.3-astra`, and `SORA_CODEX_BASE_URL`) |
 | `custom` | Any OpenAI-compatible endpoint | `SORA_BASE_URL` (optional `SORA_CUSTOM_MODEL`); the key is optional (`SORA_CUSTOM_API_KEY`) and is never borrowed from `OPENAI_API_KEY` |
 
 A real provider with no key raises `ProviderConfigError` naming the exact
@@ -517,11 +519,33 @@ API (`gpt-6.3-astra`, `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6.1-sol`,
 `gpt-5.6-sol`/`-terra`/`-luna`, `gpt-5.4-pro`, and the Codex models
 `gpt-5.3-codex`, `gpt-5.2-codex`, `gpt-5.1-codex*`, `gpt-5-codex`) are routed
 automatically to the OpenAI Responses API, with streaming, native tool calls,
-and usage accounting. No sampling temperature is sent on that path. The
-automatic attachment-vision fallback and memory wake stay on Chat Completions:
-Responses-only models are skipped for vision (set `SORA_VISION_MODEL` to an
-image-capable chat model to enable it) and wake (`SORA_MEMORY_WAKE_MODEL`
-selects a chat model when the main model is Responses-only).
+and usage accounting. No sampling temperature is sent on that path. For
+OpenAI API-key models the automatic attachment-vision fallback and memory wake
+stay on Chat Completions: Responses-only models are skipped for vision (set
+`SORA_VISION_MODEL` to an image-capable chat model to enable it) and wake
+(`SORA_MEMORY_WAKE_MODEL` selects a chat model when the main model is
+Responses-only).
+
+`codex` (alias `codex-oauth`) signs in with your ChatGPT/Codex account instead
+of an API key. Run `sora login codex` (or pick the provider in `sora setup`) to
+open a browser PKCE flow; `sora login codex --no-browser` prints the URL
+instead of opening a browser, `sora logout codex` removes the saved sign-in,
+and `sora doctor` shows the account and token state. Tokens are stored in
+`~/.sora_agent/oauth/codex.json` (mode `0600`, atomic writes; override the
+path with `SORA_CODEX_AUTH_FILE`), refresh automatically, and are never written
+to `config.json` or `secrets.env`. The provider uses the ChatGPT Codex
+Responses backend (`https://chatgpt.com/backend-api/codex`) with bearer auth,
+`chatgpt-account-id`, and `originator: codex_cli_rs`, and requires the `openai`
+extra. Its models are `gpt-6.3-astra` (default), `gpt-6.2-astra`, `gpt-6.2-sol`,
+`gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, and
+`gpt-5.6-sol`/`-terra`/`-luna` (272k or 500k context, all vision-capable);
+match a manual id with `SORA_CODEX_MODEL`, `sora config set provider.model`,
+or setup's Other. Attachment vision and memory wake follow the Codex sign-in
+through `CodexVisionDescriber` and `ProviderWakeGate`; use `SORA_VISION_MODEL`
+or `SORA_MEMORY_WAKE_MODEL` to pick another Codex model, or set an explicit
+`SORA_VISION_BASE_URL` + `SORA_VISION_API_KEY` to describe images with an
+OpenAI-compatible model instead. The Codex backend is subscription-backed and
+undocumented, so it may change without notice.
 
 `azure` is a base-URL-only alias for the OpenAI-compatible provider: set
 `OPENAI_BASE_URL` to your endpoint (and `OPENAI_MODEL` to the deployment name).
@@ -1972,6 +1996,7 @@ Command-line flags override all of these. The same precedence applies to
 | `SORA_CUSTOM_API_KEY`, `SORA_CUSTOM_MODEL`, `SORA_BASE_URL` | `custom` provider; the key is optional and never falls back to `OPENAI_API_KEY`. |
 | `DEEPSEEK_API_KEY`, `DEEPSEEK_MODEL` | `deepseek` provider. |
 | `DASHSCOPE_API_KEY`, `QWEN_MODEL` | `qwen` provider. |
+| `SORA_CODEX_MODEL`, `SORA_CODEX_BASE_URL`, `SORA_CODEX_AUTH_FILE` | `codex` OAuth provider: model override, backend base URL override, and token file path override (default `~/.sora_agent/oauth/codex.json`). |
 | `SORA_VISION_MODEL`, `SORA_VISION_BASE_URL`, `SORA_VISION_API_KEY` | Optional image-description model. Falls back to the main provider when it is known to accept images through Chat Completions. |
 
 ### Subsystems

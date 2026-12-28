@@ -52,7 +52,17 @@ def test_help_lists_the_primary_commands():
     result = _invoke("--help")
 
     assert result.exit_code == 0
-    for name in ("setup", "chat", "run", "gateway", "doctor", "update", "config"):
+    for name in (
+        "setup",
+        "chat",
+        "run",
+        "gateway",
+        "doctor",
+        "update",
+        "config",
+        "login",
+        "logout",
+    ):
         assert name in result.stdout
 
 
@@ -158,6 +168,67 @@ def test_set_key_writes_a_private_secrets_file():
 
     assert result.exit_code == 0
     assert load_secrets()["OPENAI_API_KEY"] == "sk-test"
+
+
+def test_logout_codex_removes_saved_sign_in():
+    from sora_agent.codex_auth import (
+        CodexTokens,
+        codex_auth_path,
+        load_tokens,
+        save_tokens,
+    )
+
+    save_tokens(
+        CodexTokens(
+            access_token="access",
+            refresh_token="refresh",
+            account_id="acct-1",
+        ),
+        codex_auth_path(),
+    )
+
+    result = _invoke("logout", "codex")
+
+    assert result.exit_code == 0
+    assert "Signed out of Codex" in result.stdout
+    assert load_tokens(codex_auth_path()) is None
+
+    again = _invoke("logout", "codex")
+    assert again.exit_code == 0
+    assert "No saved Codex sign-in" in again.stdout
+
+
+def test_login_rejects_unknown_oauth_provider():
+    result = _invoke("login", "something-else")
+
+    assert result.exit_code != 0
+    assert "codex" in (result.stdout + result.stderr)
+
+
+def test_set_key_points_codex_users_at_login():
+    settings = recommended_settings()
+    settings.provider.kind = "codex"
+    settings.provider.model = "gpt-6.3-astra"
+    save_settings(settings)
+
+    result = _invoke("set-key", "provider", input_text="")
+
+    assert result.exit_code == 1
+    assert "sora login codex" in result.stdout
+
+
+def test_doctor_reports_codex_sign_in_status():
+    settings = advanced_settings()
+    settings.provider.kind = "codex"
+    settings.provider.model = "gpt-6.3-astra"
+    save_settings(settings)
+
+    result = _invoke("doctor")
+
+    assert result.exit_code == 0
+    assert "Codex (ChatGPT sign-in)" in result.stdout
+    assert "not signed in" in result.stdout
+    assert "sora login codex" in result.stdout
 
 
 def test_doctor_reports_no_configuration():

@@ -485,6 +485,13 @@ def test_model_catalog_flags_capabilities_and_retired_models():
     assert openai is not None and openai.default_model == "gpt-5.4-mini"
     qwen = provider_info("qwen")
     assert qwen is not None and qwen.default_model == "qwen3.7-plus"
+    codex = provider_info("codex")
+    assert codex is not None
+    assert codex.oauth is True
+    assert codex.default_model == "gpt-6.3-astra"
+    assert context_window_for("codex", "gpt-6.2-sol") == 500_000
+    assert responses_api_required("codex", "gpt-6.3-astra") is True
+    assert supports_vision("codex", "gpt-6.3-astra") is True
 
 
 def test_model_catalog_invariants():

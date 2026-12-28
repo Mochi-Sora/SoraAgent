@@ -239,6 +239,19 @@ def _key_status(kind: str, secrets: dict[str, str]) -> str:
     info = provider_info(kind)
     if info is None or kind == "mock":
         return "(not required)"
+    if info.oauth:
+        from ...codex_auth import CodexAuthError, CodexTokenStore
+
+        try:
+            tokens = CodexTokenStore().load()
+        except CodexAuthError:
+            return f"not signed in — run `sora login {info.id}`"
+        if tokens is None:
+            return f"not signed in — run `sora login {info.id}`"
+        identity = tokens.email or (
+            f"{tokens.account_id[:8]}…" if tokens.account_id else "signed in"
+        )
+        return f"ChatGPT sign-in ({identity})"
     env_key = os.getenv(info.key_env, "").strip()
     stored = secrets.get(info.key_env, "").strip()
     if env_key:

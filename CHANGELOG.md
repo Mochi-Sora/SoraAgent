@@ -32,6 +32,25 @@ version (with its date) when the tag is cut.
 - **Catalog capability metadata:** `ModelInfo` now records image input and the
   API surface (`chat` or `responses`), used by provider routing, vision
   selection, and memory wake.
+- **Codex OAuth provider:** new `codex` provider (alias `codex-oauth`, label
+  "Codex (ChatGPT sign-in)") backed by the ChatGPT Codex Responses endpoint.
+  SoraAgent owns the sign-in flow: `sora login codex` runs a browser PKCE flow
+  against `auth.openai.com` and stores tokens in `~/.sora_agent/oauth/codex.json`
+  (mode `0600`, atomic writes; auto-refresh, forced refresh and one retry after
+  a 401); `sora logout codex` removes them and `sora login codex --no-browser`
+  prints the URL. The catalog covers `gpt-6.3-astra` (default), `gpt-6.2-astra`,
+  `gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`,
+  `gpt-6-luna`, and `gpt-5.6-sol`/`-terra`/`-luna` with 272k/500k context
+  windows and vision; manual ids work through `SORA_CODEX_MODEL` or setup.
+- **Codex vision and memory wake:** with `codex` as the main provider, image
+  attachments use `CodexVisionDescriber` (Responses input image parts) and the
+  memory wake reviewer uses `ProviderWakeGate`, both through the Codex OAuth
+  sign-in; `SORA_VISION_MODEL` / `SORA_MEMORY_WAKE_MODEL` select another Codex
+  model.
+- **CLI integration:** setup offers the Codex provider and runs sign-in instead
+  of asking for an API key; `sora login` / `sora logout` commands; `sora
+  doctor` shows the signed-in account, plan, and token state; setup review
+  shows OAuth status; `sora set-key` points Codex users at `sora login codex`.
 
 ### Removed
 
@@ -42,13 +61,22 @@ version (with its date) when the tag is cut.
 
 ### Changed
 
-- Memory wake is skipped when the selected model requires the Responses API
-  (set `SORA_MEMORY_WAKE_MODEL` to a chat-completions model to keep it
-  enabled); automatic vision selection only uses image-capable Chat Completions
-  models.
+- For OpenAI API-key models, memory wake is skipped when the selected model
+  requires the Responses API (set `SORA_MEMORY_WAKE_MODEL` to a chat-completions
+  model to keep it enabled) and automatic vision selection only uses
+  image-capable Chat Completions models. The `codex` provider serves both via
+  its OAuth Responses path.
 - Documentation: described Responses-routed models, manual model ids, current
-  model lists, Qwen regional base URLs, and the limitation that `azure` is a
-  base-URL-only alias without Azure `api-version`/`api-key` handling.
+  model lists, the Codex OAuth provider and commands, Qwen regional base URLs,
+  and the limitation that `azure` is a base-URL-only alias without Azure
+  `api-version`/`api-key` handling.
+
+### Security
+
+- Codex OAuth tokens are stored only in `~/.sora_agent/oauth/codex.json`
+  (`0600`, atomic writes), refreshed under a file lock, never written to
+  `config.json`/`secrets.env`, and never logged; `sora doctor` shows the
+  account and plan without exposing token values.
 
 ## [0.5.10] - 2026-12-27
 

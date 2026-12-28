@@ -199,6 +199,65 @@ def update(
     raise typer.Exit(code)
 
 
+@app.command("login")
+def login(
+    provider: str = typer.Argument(
+        "codex", help="OAuth provider to sign in to (codex)."
+    ),
+    no_browser: bool = typer.Option(
+        False,
+        "--no-browser",
+        help="Print the sign-in URL without opening a browser.",
+    ),
+) -> None:
+    """Sign in to an OAuth model provider."""
+    name = provider.strip().lower()
+    if name not in {"codex", "codex-oauth"}:
+        raise typer.BadParameter("only the `codex` provider supports OAuth sign-in")
+    from ..codex_auth import CodexAuthError, codex_auth_path, run_login
+
+    try:
+        tokens = run_login(open_browser=not no_browser, notify=ui.info)
+    except (CodexAuthError, KeyboardInterrupt) as exc:
+        ui.error(str(exc) or "Sign-in cancelled.")
+        raise typer.Exit(1) from exc
+    identity = tokens.email or (
+        f"{tokens.account_id[:8]}…" if tokens.account_id else "unknown"
+    )
+    plan = f" ({tokens.plan_type})" if tokens.plan_type else ""
+    ui.success(f"Signed in to Codex as {identity}{plan}.")
+    ui.info(f"Saved to {codex_auth_path()}.")
+    ui.info(
+        "Select the `codex` provider in `sora setup` or with "
+        "`sora config set provider.kind codex`."
+    )
+
+
+@app.command("logout")
+def logout(
+    provider: str = typer.Argument(
+        "codex", help="OAuth provider to sign out of (codex)."
+    ),
+) -> None:
+    """Remove saved OAuth credentials."""
+    name = provider.strip().lower()
+    if name not in {"codex", "codex-oauth"}:
+        raise typer.BadParameter("only the `codex` provider supports OAuth sign-in")
+    from ..codex_auth import CodexAuthError, CodexTokenStore
+
+    store = CodexTokenStore()
+    try:
+        had = store.load() is not None
+        store.clear()
+    except CodexAuthError as exc:
+        ui.error(str(exc))
+        raise typer.Exit(1) from exc
+    if had:
+        ui.success("Signed out of Codex.")
+    else:
+        ui.info("No saved Codex sign-in was found.")
+
+
 @app.command("set-key")
 def set_key(
     target: str = typer.Argument(
@@ -213,6 +272,11 @@ def set_key(
     elif target == "provider":
         kind = provider_kind(settings) if settings is not None else "openai"
         info = provider_info(kind)
+        if info is not None and info.oauth:
+            ui.error(
+                f"provider {kind!r} uses OAuth sign-in; run `sora login {info.id}`"
+            )
+            raise typer.Exit(1)
         if info is None or not info.key_env:
             ui.error(
                 f"provider {kind!r} does not use an API key; choose a real provider first"

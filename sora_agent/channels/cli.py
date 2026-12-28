@@ -383,7 +383,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--provider",
         default=None,
-        help="model provider: mock, openai, deepseek, qwen, or custom",
+        help="model provider: mock, openai, azure, deepseek, qwen, codex, or custom",
     )
     parser.add_argument(
         "--model", default=None, help="model id (overrides provider config)"
