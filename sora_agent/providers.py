@@ -23,6 +23,8 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol
 from urllib.parse import urlsplit
 
+from .model_catalog import responses_api_required
+
 if TYPE_CHECKING:
     from .tools import Tool
 
@@ -707,10 +709,25 @@ def default_provider(
     if kind in {"mock", "demo"}:
         return MockProvider()
     if kind in {"openai", "azure"}:
+        resolved_model = model or os.getenv("OPENAI_MODEL", "gpt-5.4-mini")
+        resolved_key = _required_key("OpenAI", api_key, "OPENAI_API_KEY")
+        resolved_base = base_url or os.getenv("OPENAI_BASE_URL")
+        if responses_api_required("openai", resolved_model):
+            from .providers_responses import OpenAIResponsesProvider
+
+            # Catalogue Responses-only/reasoning models do not accept a
+            # sampling temperature, so it is left unset on this path.
+            return OpenAIResponsesProvider(
+                model=resolved_model,
+                api_key=resolved_key,
+                base_url=resolved_base,
+                timeout=timeout,
+                temperature=None,
+            )
         return OpenAIChatProvider(
-            model=model or os.getenv("OPENAI_MODEL", "gpt-5.4-mini"),
-            api_key=_required_key("OpenAI", api_key, "OPENAI_API_KEY"),
-            base_url=base_url or os.getenv("OPENAI_BASE_URL"),
+            model=resolved_model,
+            api_key=resolved_key,
+            base_url=resolved_base,
             timeout=timeout,
             temperature=temperature,
         )

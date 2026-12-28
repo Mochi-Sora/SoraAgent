@@ -11,7 +11,11 @@ from sora_agent.model_catalog import (
     FALLBACK_CONTEXT_WINDOW,
     context_window_for,
     format_tokens,
+    model_info,
     provider_info,
+    providers,
+    responses_api_required,
+    supports_vision,
 )
 from sora_agent.persona import apply_persona, display_name, persona_prompt
 from sora_agent.settings import (
@@ -445,11 +449,13 @@ def test_model_catalog_knows_context_windows_and_aliases():
     assert context_window_for("openai", "gpt-6.1-sol") == 922_000
     assert context_window_for("openai", "gpt-4o-mini") == 128_000
     assert context_window_for("openai", "gpt-4.1") == 1_047_576
+    assert context_window_for("openai", "gpt-6.3-astra") == 922_000
+    assert context_window_for("openai", "gpt-5.6-luna") == 922_000
     assert context_window_for("deepseek", "deepseek-flash") == 1_000_000
-    assert context_window_for("deepseek", "deepseek-chat") == 131_072
-    assert context_window_for("ds", "deepseek-reasoner") == 131_072
+    assert context_window_for("deepseek", "deepseek-v4-pro") == 1_000_000
+    assert context_window_for("ds", "deepseek-v4-pro") == 1_000_000
     assert context_window_for("qwen", "qwen3.7-plus") == 991_808
-    assert context_window_for("dashscope", "qwen3.8-max") == 991_808
+    assert context_window_for("dashscope", "qwen4-max") == 991_808
     assert context_window_for("openai", "some-future-model") is None
     dashscope = provider_info("dashscope")
     assert dashscope is not None
@@ -459,6 +465,35 @@ def test_model_catalog_knows_context_windows_and_aliases():
     assert mock.label == "Mock (offline)"
     assert mock.key_env == ""
     assert context_window_for("mock", "mock") == FALLBACK_CONTEXT_WINDOW
+
+
+def test_model_catalog_flags_capabilities_and_retired_models():
+    assert model_info("openai", "gpt-6.3-astra") is not None
+    assert responses_api_required("openai", "gpt-6.3-astra") is True
+    assert responses_api_required("openai", "gpt-5.4-mini") is False
+    assert responses_api_required("openai", "some-future-model") is False
+    assert supports_vision("deepseek", "deepseek-flash") is True
+    assert supports_vision("deepseek", "deepseek-v4-pro") is False
+    assert supports_vision("qwen", "qwen4-max") is True
+    assert supports_vision("openai", "some-future-model") is None
+    assert model_info("deepseek", "deepseek-chat") is None
+    assert model_info("deepseek", "deepseek-reasoner") is None
+    assert model_info("deepseek", "deepseek-v4-flash") is None
+    assert model_info("qwen", "qwen3.8-max") is None
+    assert model_info("qwen", "qwen-plus") is None
+    openai = provider_info("openai")
+    assert openai is not None and openai.default_model == "gpt-5.4-mini"
+    qwen = provider_info("qwen")
+    assert qwen is not None and qwen.default_model == "qwen3.7-plus"
+
+
+def test_model_catalog_invariants():
+    for provider in providers():
+        ids = [item.id for item in provider.models]
+        assert len(ids) == len(set(ids)), provider.id
+        assert all(item.context_window > 0 for item in provider.models)
+        if provider.models:
+            assert provider.default_model in ids, provider.id
 
 
 def test_model_catalog_fallback_is_documented_and_positive():

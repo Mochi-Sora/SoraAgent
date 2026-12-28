@@ -9,6 +9,47 @@ installable tags.
 Unreleased work is listed under `[Unreleased]` and renamed to the release
 version (with its date) when the tag is cut.
 
+## [Unreleased]
+
+### Added
+
+- **OpenAI model catalog refresh:** added the current GPT-6.3 / 6.2 / 6.1 / 6
+  series, GPT-5.6 Sol/Terra/Luna, GPT-5.4 Pro, the GPT-5.3 / 5.2 / 5.1 / 5
+  Codex models, GPT-5/mini/nano, and GPT-4.1 mini/nano. Defaults stay
+  `gpt-5.4-mini`, `deepseek-flash`, and `qwen3.7-plus`; setup still accepts a
+  manual model id through **Other**, and `sora config set provider.model`
+  accepts any id. Unlisted ids use Chat Completions.
+- **OpenAI Responses API path:** models whose catalog entry requires the
+  Responses API (`gpt-6.3-astra`, `gpt-6.2-astra`, `gpt-6.2-sol`,
+  `gpt-6.1-sol`, `gpt-5.6-sol`/`-terra`/`-luna`, `gpt-5.4-pro`, and the Codex
+  models) now use a dedicated Responses provider with streaming text,
+  function-call assembly, and usage accounting. No sampling temperature is
+  sent on that path.
+- **DeepSeek vision:** `deepseek-flash` now auto-selects as the attachment
+  vision model, matching its native image input support.
+- **Qwen catalog:** added `qwen4-max` and `qwen4-35b-a3b`; retained the
+  current `qwen3.8-flash`, `qwen3.7-plus`, and `qwen3.8-omni-flash` entries.
+- **Catalog capability metadata:** `ModelInfo` now records image input and the
+  API surface (`chat` or `responses`), used by provider routing, vision
+  selection, and memory wake.
+
+### Removed
+
+- Retired/non-current catalog entries: DeepSeek `deepseek-chat`,
+  `deepseek-reasoner`, and `deepseek-v4-flash`; Qwen `qwen3.8-max`,
+  `qwen3-coder-plus`, `qwen3-vl-plus`, `qwen3-max`, `qwen-plus`, and
+  `qwen-turbo`; bare `gpt-5.6` (replaced by Sol/Terra/Luna).
+
+### Changed
+
+- Memory wake is skipped when the selected model requires the Responses API
+  (set `SORA_MEMORY_WAKE_MODEL` to a chat-completions model to keep it
+  enabled); automatic vision selection only uses image-capable Chat Completions
+  models.
+- Documentation: described Responses-routed models, manual model ids, current
+  model lists, Qwen regional base URLs, and the limitation that `azure` is a
+  base-URL-only alias without Azure `api-version`/`api-key` handling.
+
 ## [0.5.10] - 2026-12-27
 
 ### Fixed

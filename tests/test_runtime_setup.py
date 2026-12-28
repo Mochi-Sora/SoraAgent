@@ -83,9 +83,52 @@ def test_build_file_understander_reads_limits_from_environment(monkeypatch):
 def test_build_file_understander_skips_auto_vision_for_a_text_model():
     settings = recommended_settings()
     settings.provider.kind = "deepseek"
+    settings.provider.model = "deepseek-v4-pro"
+
+    understander = build_file_understander(
+        settings, secrets={"DEEPSEEK_API_KEY": "sk-test"}
+    )
+
+    assert understander is not None
+    assert understander.vision is None
+
+
+def test_build_file_understander_selects_deepseek_flash_vision():
+    settings = recommended_settings()
+    settings.provider.kind = "deepseek"
     settings.provider.model = "deepseek-flash"
 
-    understander = build_file_understander(settings)
+    understander = build_file_understander(
+        settings, secrets={"DEEPSEEK_API_KEY": "sk-test"}
+    )
+
+    assert understander is not None
+    assert understander.vision is not None
+    assert understander.vision.config.model == "deepseek-flash"
+
+
+def test_build_file_understander_selects_qwen4_max_vision():
+    settings = recommended_settings()
+    settings.provider.kind = "qwen"
+    settings.provider.model = "qwen4-max"
+
+    understander = build_file_understander(
+        settings, secrets={"DASHSCOPE_API_KEY": "sk-test"}
+    )
+
+    assert understander is not None
+    assert understander.vision is not None
+    assert understander.vision.config.model == "qwen4-max"
+
+
+def test_build_file_understander_skips_auto_vision_for_responses_only_model():
+    settings = recommended_settings()
+    settings.provider.kind = "openai"
+    settings.provider.model = "gpt-6.3-astra"
+
+    understander = build_file_understander(
+        settings, secrets={"OPENAI_API_KEY": "sk-test"}
+    )
 
     assert understander is not None
     assert understander.vision is None
@@ -432,6 +475,67 @@ def test_memory_hook_uses_the_configured_root(monkeypatch, tmp_path):
         assert hook.config.root == tmp_path / "memory"
         assert hook.config.enabled is True
         assert hook.config.wake_model == ""
+    finally:
+        hook.close()
+
+
+def test_memory_wake_is_disabled_for_a_responses_only_model(monkeypatch, tmp_path):
+    settings = recommended_settings()
+    settings.provider.kind = "openai"
+    settings.provider.model = "gpt-6.3-astra"
+    settings.features.memory = MemorySettings(
+        enabled=True,
+        sidecar=False,
+        auto_download=False,
+        dream=False,
+        backup=False,
+        wake=True,
+    )
+    settings.paths.memory_root = str(tmp_path / "memory")
+    monkeypatch.setenv("SORA_MEMORY", "1")
+    monkeypatch.delenv("SORA_MEMORY_WAKE_MODEL", raising=False)
+
+    hook = build_memory(
+        settings,
+        identity=None,
+        secrets={"OPENAI_API_KEY": "sk-test"},
+    )
+
+    assert hook is not None
+    try:
+        assert hook.config.wake_model == ""
+    finally:
+        hook.close()
+
+
+def test_memory_wake_uses_an_explicit_chat_model_for_responses_provider(
+    monkeypatch, tmp_path
+):
+    settings = recommended_settings()
+    settings.provider.kind = "openai"
+    settings.provider.model = "gpt-6.3-astra"
+    settings.features.memory = MemorySettings(
+        enabled=True,
+        sidecar=False,
+        auto_download=False,
+        dream=False,
+        backup=False,
+        wake=True,
+    )
+    settings.paths.memory_root = str(tmp_path / "memory")
+    monkeypatch.setenv("SORA_MEMORY", "1")
+    monkeypatch.setenv("SORA_MEMORY_WAKE_MODEL", "gpt-5.4-mini")
+
+    hook = build_memory(
+        settings,
+        identity=None,
+        secrets={"OPENAI_API_KEY": "sk-test"},
+    )
+
+    assert hook is not None
+    try:
+        assert hook.config.wake_model == "gpt-5.4-mini"
+        assert hook.config.wake_api_key == "sk-test"
     finally:
         hook.close()
 

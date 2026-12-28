@@ -492,7 +492,7 @@ provider = default_provider("openai")   # also: azure, deepseek, qwen, mock
 | Kind | Backend | Required env |
 | --- | --- | --- |
 | `mock` / `demo` | `MockProvider`, no network | — |
-| `openai` / `azure` | OpenAI-compatible chat completions | `OPENAI_API_KEY` (plus optional `OPENAI_MODEL`, default `gpt-5.4-mini`, and `OPENAI_BASE_URL`) |
+| `openai` / `azure` | OpenAI chat completions, or the Responses API when the model requires it | `OPENAI_API_KEY` (plus optional `OPENAI_MODEL`, default `gpt-5.4-mini`, and `OPENAI_BASE_URL`) |
 | `deepseek` / `ds` | DeepSeek | `DEEPSEEK_API_KEY` (optional `DEEPSEEK_MODEL`, default `deepseek-flash`) |
 | `qwen` / `dashscope` | DashScope compatible mode | `DASHSCOPE_API_KEY` (optional `QWEN_MODEL`, default `qwen3.7-plus`) |
 | `custom` | Any OpenAI-compatible endpoint | `SORA_BASE_URL` (optional `SORA_CUSTOM_MODEL`); the key is optional (`SORA_CUSTOM_API_KEY`) and is never borrowed from `OPENAI_API_KEY` |
@@ -501,10 +501,41 @@ A real provider with no key raises `ProviderConfigError` naming the exact
 environment variable; keys are never reused across providers. Plain HTTP base
 URLs are rejected unless they point at loopback.
 
-`azure` is an alias for the same OpenAI-compatible provider; set
-`OPENAI_BASE_URL` to your deployment endpoint (and `OPENAI_MODEL` to the
-deployment name). The provider is a thin wrapper, so any OpenAI-compatible
-gateway works the same way.
+The catalog lists current models only and was verified in December 2026.
+Defaults are unchanged: `gpt-5.4-mini`, `deepseek-flash`, and `qwen3.7-plus`.
+OpenAI includes the GPT-6.3 / 6.2 / 6.1 / 6 series, GPT-5.6 Sol/Terra/Luna,
+GPT-5.5, GPT-5.4 and Pro/mini/nano, the GPT-5.3 / 5.2 / 5.1 / 5 Codex models,
+GPT-5, GPT-4.1, GPT-4o, and the o-series. DeepSeek lists `deepseek-flash` (1M
+context, vision) and `deepseek-v4-pro`. Qwen lists `qwen4-max`, `qwen4-35b-a3b`,
+`qwen3.8-flash`, `qwen3.7-plus`, and `qwen3.8-omni-flash`. Setup also offers
+**Other (type a model id)** and any unlisted model id can be entered with
+`sora config set provider.model <id>` or the matching `*_MODEL` variable;
+unlisted ids use Chat Completions.
+
+Newer OpenAI models whose tool calling is only available through the Responses
+API (`gpt-6.3-astra`, `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6.1-sol`,
+`gpt-5.6-sol`/`-terra`/`-luna`, `gpt-5.4-pro`, and the Codex models
+`gpt-5.3-codex`, `gpt-5.2-codex`, `gpt-5.1-codex*`, `gpt-5-codex`) are routed
+automatically to the OpenAI Responses API, with streaming, native tool calls,
+and usage accounting. No sampling temperature is sent on that path. The
+automatic attachment-vision fallback and memory wake stay on Chat Completions:
+Responses-only models are skipped for vision (set `SORA_VISION_MODEL` to an
+image-capable chat model to enable it) and wake (`SORA_MEMORY_WAKE_MODEL`
+selects a chat model when the main model is Responses-only).
+
+`azure` is a base-URL-only alias for the OpenAI-compatible provider: set
+`OPENAI_BASE_URL` to your endpoint (and `OPENAI_MODEL` to the deployment name).
+It sends the OpenAI-style `Authorization: Bearer` credential and does not add
+an Azure `api-version` query parameter or `api-key` header, so it only works
+with endpoints that accept that format (for example an OpenAI-compatible
+gateway), not the classic Azure OpenAI REST deployment URL. Any
+OpenAI-compatible gateway works the same way.
+
+For Qwen, the default `QWEN_BASE_URL` is the legacy shared Beijing domain
+(`https://dashscope.aliyuncs.com/compatible-mode/v1`). Other regions use their
+own shared domains (`dashscope-intl.aliyuncs.com`, `dashscope-us.aliyuncs.com`,
+`cn-hongkong.dashscope.aliyuncs.com`) or workspace-dedicated endpoints; API
+keys are region-specific.
 
 ### Running the bundled examples
 
@@ -1941,7 +1972,7 @@ Command-line flags override all of these. The same precedence applies to
 | `SORA_CUSTOM_API_KEY`, `SORA_CUSTOM_MODEL`, `SORA_BASE_URL` | `custom` provider; the key is optional and never falls back to `OPENAI_API_KEY`. |
 | `DEEPSEEK_API_KEY`, `DEEPSEEK_MODEL` | `deepseek` provider. |
 | `DASHSCOPE_API_KEY`, `QWEN_MODEL` | `qwen` provider. |
-| `SORA_VISION_MODEL`, `SORA_VISION_BASE_URL`, `SORA_VISION_API_KEY` | Optional image-description model. Falls back to the main provider when it is known to accept images. |
+| `SORA_VISION_MODEL`, `SORA_VISION_BASE_URL`, `SORA_VISION_API_KEY` | Optional image-description model. Falls back to the main provider when it is known to accept images through Chat Completions. |
 
 ### Subsystems
 

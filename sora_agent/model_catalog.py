@@ -17,6 +17,16 @@ class ModelInfo:
     id: str
     context_window: int
     label: str = ""
+    vision: bool = False
+    #: API surface the model uses: "chat" for OpenAI-compatible Chat
+    #: Completions, "responses" for models that require the OpenAI Responses
+    #: API (either exclusively or because function/parallel tool calling is
+    #: only available there).
+    api: str = "chat"
+
+    def __post_init__(self) -> None:
+        if self.api not in {"chat", "responses"}:
+            raise ValueError(f"unknown model API: {self.api}")
 
     @property
     def display(self) -> str:
@@ -59,8 +69,11 @@ MOCK_PROVIDER = ProviderInfo(
     models=(ModelInfo("mock", FALLBACK_CONTEXT_WINDOW, "Mock"),),
 )
 
-# Curated from provider documentation in November 2026.  Context windows are
-# input limits where the provider publishes a separate input budget.
+# Curated from provider documentation in December 2026 (verified 2026-12-28).
+# Context windows are input limits where the provider publishes a separate
+# input budget.  Entries are limited to current models; retired/legacy models
+# are removed rather than kept as aliases, and users can still type an
+# unlisted model id manually.
 PROVIDERS: tuple[ProviderInfo, ...] = (
     ProviderInfo(
         id="openai",
@@ -71,21 +84,128 @@ PROVIDERS: tuple[ProviderInfo, ...] = (
         default_model="gpt-5.4-mini",
         default_base_url=None,
         models=(
-            ModelInfo("gpt-6.1-sol", 922_000, "GPT-6.1 Sol"),
-            ModelInfo("gpt-6.1-terra", 922_000, "GPT-6.1 Terra"),
-            ModelInfo("gpt-6-astra", 922_000, "GPT-6 Astra"),
-            ModelInfo("gpt-6-sol", 922_000, "GPT-6 Sol"),
-            ModelInfo("gpt-5.6", 922_000, "GPT-5.6"),
-            ModelInfo("gpt-5.5", 922_000, "GPT-5.5"),
-            ModelInfo("gpt-5.4", 922_000, "GPT-5.4"),
-            ModelInfo("gpt-5.4-mini", 272_000, "GPT-5.4 mini"),
-            ModelInfo("gpt-5.4-nano", 272_000, "GPT-5.4 nano"),
-            ModelInfo("gpt-5.2", 272_000, "GPT-5.2"),
-            ModelInfo("gpt-4.1", 1_047_576, "GPT-4.1"),
-            ModelInfo("gpt-4o", 128_000, "GPT-4o"),
-            ModelInfo("gpt-4o-mini", 128_000, "GPT-4o mini (legacy)"),
-            ModelInfo("o3", 200_000, "o3"),
-            ModelInfo("o4-mini", 200_000, "o4-mini"),
+            ModelInfo(
+                "gpt-6.3-astra",
+                922_000,
+                "GPT-6.3 Astra",
+                vision=True,
+                api="responses",
+            ),
+            ModelInfo(
+                "gpt-6.2-astra",
+                922_000,
+                "GPT-6.2 Astra",
+                vision=True,
+                api="responses",
+            ),
+            ModelInfo(
+                "gpt-6.2-sol",
+                922_000,
+                "GPT-6.2 Sol",
+                vision=True,
+                api="responses",
+            ),
+            ModelInfo(
+                "gpt-6.1-sol",
+                922_000,
+                "GPT-6.1 Sol",
+                vision=True,
+                api="responses",
+            ),
+            ModelInfo("gpt-6.1-terra", 922_000, "GPT-6.1 Terra", vision=True),
+            ModelInfo("gpt-6-astra", 922_000, "GPT-6 Astra", vision=True),
+            ModelInfo("gpt-6-luna", 922_000, "GPT-6 Luna", vision=True),
+            ModelInfo("gpt-6-sol", 922_000, "GPT-6 Sol", vision=True),
+            ModelInfo(
+                "gpt-5.6-sol",
+                922_000,
+                "GPT-5.6 Sol",
+                vision=True,
+                api="responses",
+            ),
+            ModelInfo(
+                "gpt-5.6-terra",
+                922_000,
+                "GPT-5.6 Terra",
+                vision=True,
+                api="responses",
+            ),
+            ModelInfo(
+                "gpt-5.6-luna",
+                922_000,
+                "GPT-5.6 Luna",
+                vision=True,
+                api="responses",
+            ),
+            ModelInfo("gpt-5.5", 922_000, "GPT-5.5", vision=True),
+            ModelInfo("gpt-5.4", 922_000, "GPT-5.4", vision=True),
+            ModelInfo(
+                "gpt-5.4-pro",
+                922_000,
+                "GPT-5.4 Pro",
+                vision=True,
+                api="responses",
+            ),
+            ModelInfo("gpt-5.4-mini", 272_000, "GPT-5.4 mini", vision=True),
+            ModelInfo("gpt-5.4-nano", 272_000, "GPT-5.4 nano", vision=True),
+            ModelInfo(
+                "gpt-5.3-codex",
+                272_000,
+                "GPT-5.3 Codex",
+                vision=True,
+                api="responses",
+            ),
+            ModelInfo("gpt-5.2", 272_000, "GPT-5.2", vision=True),
+            ModelInfo(
+                "gpt-5.2-codex",
+                272_000,
+                "GPT-5.2 Codex",
+                vision=True,
+                api="responses",
+            ),
+            ModelInfo(
+                "gpt-5.1-codex",
+                272_000,
+                "GPT-5.1 Codex",
+                vision=True,
+                api="responses",
+            ),
+            ModelInfo(
+                "gpt-5.1-codex-mini",
+                272_000,
+                "GPT-5.1 Codex mini",
+                vision=True,
+                api="responses",
+            ),
+            ModelInfo(
+                "gpt-5.1-codex-max",
+                272_000,
+                "GPT-5.1 Codex max",
+                vision=True,
+                api="responses",
+            ),
+            ModelInfo("gpt-5", 272_000, "GPT-5", vision=True),
+            ModelInfo("gpt-5-mini", 272_000, "GPT-5 mini", vision=True),
+            ModelInfo("gpt-5-nano", 272_000, "GPT-5 nano", vision=True),
+            ModelInfo(
+                "gpt-5-codex",
+                272_000,
+                "GPT-5 Codex",
+                vision=True,
+                api="responses",
+            ),
+            ModelInfo("gpt-4.1", 1_047_576, "GPT-4.1", vision=True),
+            ModelInfo("gpt-4.1-mini", 1_047_576, "GPT-4.1 mini", vision=True),
+            ModelInfo("gpt-4.1-nano", 1_047_576, "GPT-4.1 nano", vision=True),
+            ModelInfo("gpt-4o", 128_000, "GPT-4o", vision=True),
+            ModelInfo(
+                "gpt-4o-mini",
+                128_000,
+                "GPT-4o mini (legacy)",
+                vision=True,
+            ),
+            ModelInfo("o3", 200_000, "o3", vision=True),
+            ModelInfo("o4-mini", 200_000, "o4-mini", vision=True),
         ),
     ),
     ProviderInfo(
@@ -97,17 +217,8 @@ PROVIDERS: tuple[ProviderInfo, ...] = (
         default_model="deepseek-flash",
         default_base_url="https://api.deepseek.com",
         models=(
-            ModelInfo("deepseek-flash", 1_000_000, "DeepSeek Flash"),
+            ModelInfo("deepseek-flash", 1_000_000, "DeepSeek Flash", vision=True),
             ModelInfo("deepseek-v4-pro", 1_000_000, "DeepSeek V4 Pro"),
-            ModelInfo(
-                "deepseek-v4-flash",
-                1_000_000,
-                "DeepSeek V4 Flash (legacy alias)",
-            ),
-            ModelInfo("deepseek-chat", 131_072, "DeepSeek Chat (legacy)"),
-            ModelInfo(
-                "deepseek-reasoner", 131_072, "DeepSeek Reasoner (legacy)"
-            ),
         ),
     ),
     ProviderInfo(
@@ -119,15 +230,16 @@ PROVIDERS: tuple[ProviderInfo, ...] = (
         default_model="qwen3.7-plus",
         default_base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
         models=(
-            ModelInfo("qwen3.8-max", 991_808, "Qwen3.8 Max"),
-            ModelInfo("qwen3.7-plus", 991_808, "Qwen3.7 Plus"),
-            ModelInfo("qwen3.8-flash", 991_808, "Qwen3.8 Flash"),
-            ModelInfo("qwen3.8-omni-flash", 991_808, "Qwen3.8 Omni Flash"),
-            ModelInfo("qwen3-coder-plus", 997_952, "Qwen3 Coder Plus"),
-            ModelInfo("qwen3-vl-plus", 260_096, "Qwen3 VL Plus"),
-            ModelInfo("qwen3-max", 258_048, "Qwen3 Max"),
-            ModelInfo("qwen-plus", 129_024, "Qwen Plus (legacy)"),
-            ModelInfo("qwen-turbo", 129_024, "Qwen Turbo (legacy)"),
+            ModelInfo("qwen4-max", 991_808, "Qwen4 Max", vision=True),
+            ModelInfo("qwen4-35b-a3b", 991_808, "Qwen4 35B A3B", vision=True),
+            ModelInfo("qwen3.8-flash", 991_808, "Qwen3.8 Flash", vision=True),
+            ModelInfo("qwen3.7-plus", 991_808, "Qwen3.7 Plus", vision=True),
+            ModelInfo(
+                "qwen3.8-omni-flash",
+                991_808,
+                "Qwen3.8 Omni Flash",
+                vision=True,
+            ),
         ),
     ),
     ProviderInfo(
@@ -203,6 +315,24 @@ def context_window_for(kind: str, model: str) -> int | None:
     """Return the known context window, or ``None`` for an unknown model."""
     info = provider_info(kind)
     return info.context_window(model) if info is not None else None
+
+
+def model_info(kind: str, model: str) -> ModelInfo | None:
+    """Return the catalogue entry for *model*, or ``None`` when unlisted."""
+    info = provider_info(kind)
+    return info.model(model) if info is not None else None
+
+
+def responses_api_required(kind: str, model: str) -> bool:
+    """Return whether *model* must be called through the Responses API."""
+    item = model_info(kind, model)
+    return bool(item is not None and item.api == "responses")
+
+
+def supports_vision(kind: str, model: str) -> bool | None:
+    """Return image-input support, or ``None`` for an unlisted model."""
+    item = model_info(kind, model)
+    return None if item is None else item.vision
 
 
 def format_tokens(tokens: int) -> str:

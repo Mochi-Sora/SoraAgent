@@ -21,7 +21,9 @@ from .model_catalog import (
     is_provider_kind,
     key_env,
     model_env,
+    model_info,
     provider_info,
+    responses_api_required,
 )
 from .providers import ProviderConfigError, default_provider
 from .settings import (
@@ -200,11 +202,7 @@ def openai_compatible_base(settings: Settings) -> str | None:
     kind = provider_kind(settings)
     if kind not in _OPENAI_COMPATIBLE:
         return None
-    catalog_kind = {
-        "azure": "openai",
-        "ds": "deepseek",
-        "dashscope": "qwen",
-    }.get(kind, kind)
+    catalog_kind = _catalog_kind(kind)
     return (
         os.getenv(base_env(catalog_kind), "").strip()
         or settings.provider.base_url
@@ -217,11 +215,7 @@ def resolve_api_key(
 ) -> str:
     secrets = secrets or {}
     kind = provider_kind(settings)
-    catalog_kind = {
-        "azure": "openai",
-        "ds": "deepseek",
-        "dashscope": "qwen",
-    }.get(kind, kind)
+    catalog_kind = _catalog_kind(kind)
     env_name = key_env(catalog_kind)
     return os.getenv(env_name, "").strip() or secrets.get(env_name, "").strip() or ""
 
@@ -412,9 +406,16 @@ def build_memory(
     wake_base_url = ""
     wake_api_key = ""
     if memory.wake and provider in _OPENAI_COMPATIBLE:
-        wake_model = effective_model(settings)
-        wake_base_url = openai_compatible_base(settings) or ""
-        wake_api_key = resolve_api_key(settings, secrets)
+        candidate = (
+            os.getenv("SORA_MEMORY_WAKE_MODEL", "").strip()
+            or effective_model(settings)
+        )
+        # The wake reviewer calls /chat/completions; Responses-only models
+        # cannot serve it, so leave wake disabled rather than failing later.
+        if not responses_api_required(_catalog_kind(provider), candidate):
+            wake_model = candidate
+            wake_base_url = openai_compatible_base(settings) or ""
+            wake_api_key = resolve_api_key(settings, secrets)
 
     config = MemoryConfig.from_settings(
         memory.__dict__,
@@ -493,20 +494,23 @@ def build_file_understander(
 
 
 def _default_vision_model(kind: str, model: str) -> str | None:
-    """Use the selected model when it is known to accept image input."""
-    folded = model.lower()
-    if kind in {"openai", "azure"}:
+    """Use the selected model when it is known to accept image input.
+
+    The image describer calls ``/chat/completions``, so catalogue models that
+    require the Responses API are skipped here; an explicit
+    ``SORA_VISION_MODEL`` can still point at any image-capable chat model.
+    Unlisted/openAI-family manual model ids keep the historical prefix check.
+    """
+    catalog_kind = _catalog_kind(kind)
+    item = model_info(catalog_kind, model)
+    if item is not None:
+        return model if item.vision and item.api == "chat" else None
+    if catalog_kind == "openai":
+        folded = model.lower()
         if folded.startswith(("gpt-4o", "gpt-4.1", "gpt-5", "gpt-6")):
             return model
         if folded in {"o3", "o4-mini"}:
             return model
-    if kind in {"qwen", "dashscope"} and folded in {
-        "qwen3.8-max",
-        "qwen3.7-plus",
-        "qwen3.8-omni-flash",
-        "qwen3-vl-plus",
-    }:
-        return model
     return None
 
 
