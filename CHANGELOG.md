@@ -9,7 +9,7 @@ installable tags.
 Unreleased work is listed under `[Unreleased]` and renamed to the release
 version (with its date) when the tag is cut.
 
-## [Unreleased]
+## [0.5.12] - 2026-12-28
 
 ### Added
 
