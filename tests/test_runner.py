@@ -16,6 +16,7 @@ from sora_agent.providers import (
     Message,
     ModelTurn,
     OpenAIChatProvider,
+    TokenUsage,
     ToolCall,
 )
 from sora_agent.runner import Runner, RunSpec
@@ -802,3 +803,82 @@ def test_runner_keeps_consequential_tools_sequential() -> None:
 
     assert run.stop_reason == "completed"
     assert timeline == ["read:start", "read:end", "write:start", "write:end"]
+
+
+def test_runner_accumulates_cached_and_reasoning_token_metrics() -> None:
+    registry_ = registry()
+    provider = StructuredProvider(
+        [
+            ModelTurn(
+                text="Looking it up.",
+                tool_calls=[
+                    ToolCall(
+                        id="call_1",
+                        name="lookup_order",
+                        arguments={"order_id": "PO-1"},
+                    )
+                ],
+                usage=TokenUsage(
+                    prompt_tokens=100,
+                    completion_tokens=20,
+                    total_tokens=120,
+                    cached_tokens=80,
+                    reasoning_tokens=12,
+                ),
+            ),
+            ModelTurn(
+                text="It is open.",
+                usage=TokenUsage(
+                    prompt_tokens=50,
+                    completion_tokens=10,
+                    total_tokens=60,
+                    cached_tokens=40,
+                    reasoning_tokens=4,
+                ),
+            ),
+        ]
+    )
+
+    run = Runner(provider, ToolExecutor(registry_)).run(
+        RunSpec(messages=[Message("user", "Check PO-1")], tools=registry_.all())
+    )
+
+    assert run.metrics.prompt_tokens == 150
+    assert run.metrics.completion_tokens == 30
+    assert run.metrics.total_tokens == 180
+    assert run.metrics.cached_tokens == 120
+    assert run.metrics.reasoning_tokens == 16
+
+
+def test_runner_propagates_provider_items_onto_assistant_messages() -> None:
+    registry_ = registry()
+    reasoning_one = {"type": "reasoning", "id": "rs_1", "encrypted_content": "a"}
+    reasoning_two = {"type": "reasoning", "id": "rs_2", "encrypted_content": "b"}
+    provider = StructuredProvider(
+        [
+            ModelTurn(
+                text="Looking it up.",
+                tool_calls=[
+                    ToolCall(
+                        id="call_1",
+                        name="lookup_order",
+                        arguments={"order_id": "PO-1"},
+                    )
+                ],
+                provider_items=[reasoning_one],
+            ),
+            ModelTurn(text="It is open.", provider_items=[reasoning_two]),
+        ]
+    )
+
+    run = Runner(provider, ToolExecutor(registry_)).run(
+        RunSpec(messages=[Message("user", "Check PO-1")], tools=registry_.all())
+    )
+
+    assistants = [m for m in run.messages if m.role == "assistant"]
+    assert [m.provider_items for m in assistants] == [
+        [reasoning_one],
+        [reasoning_two],
+    ]
+    # The next provider step sees the replayed item on the prior assistant turn.
+    assert provider.calls[1][1].provider_items == [reasoning_one]

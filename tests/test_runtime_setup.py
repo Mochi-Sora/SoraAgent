@@ -274,6 +274,24 @@ def test_build_provider_honours_explicit_values_environment_and_settings(
     assert explicit.temperature == 0.0
 
 
+def test_build_provider_resolves_reasoning_effort(monkeypatch):
+    settings = recommended_settings()
+    settings.provider.kind = "openai"
+    settings.provider.model = "gpt-5.4-mini"
+    settings.provider.reasoning_effort = "low"
+
+    monkeypatch.delenv("SORA_PROVIDER", raising=False)
+    monkeypatch.delenv("SORA_REASONING_EFFORT", raising=False)
+
+    assert build_provider(settings, api_key="key").reasoning_effort == "low"
+
+    monkeypatch.setenv("SORA_REASONING_EFFORT", "high")
+    assert build_provider(settings, api_key="key").reasoning_effort == "high"
+
+    explicit = build_provider(settings, api_key="key", reasoning_effort="max")
+    assert explicit.reasoning_effort == "max"
+
+
 def test_build_provider_reads_a_key_from_secrets(monkeypatch):
     settings = recommended_settings()
     settings.provider.kind = "openai"

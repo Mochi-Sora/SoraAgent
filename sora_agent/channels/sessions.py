@@ -524,7 +524,7 @@ def _archive_legacy_roots(
 
 
 def _message_to_dict(message: Message, *, ts: str = "") -> dict[str, Any]:
-    return {
+    record: dict[str, Any] = {
         "role": message.role,
         "content": message.content,
         "ts": ts,
@@ -541,6 +541,13 @@ def _message_to_dict(message: Message, *, ts: str = "") -> dict[str, Any]:
         "tool_call_id": message.tool_call_id,
         "name": message.name,
     }
+    # Opaque provider replay items (for example encrypted reasoning) are kept
+    # for model continuity only; they are never rendered to users.
+    if message.provider_items:
+        record["provider_items"] = [
+            dict(item) for item in message.provider_items if isinstance(item, dict)
+        ]
+    return record
 
 
 def _message_from_dict(item: Any) -> Message:
@@ -569,6 +576,11 @@ def _message_from_dict(item: Any) -> Message:
         tool_calls=calls,
         tool_call_id=str(item.get("tool_call_id") or ""),
         name=str(item.get("name") or ""),
+        provider_items=[
+            dict(entry)
+            for entry in item.get("provider_items") or []
+            if isinstance(entry, dict)
+        ],
     )
 
 

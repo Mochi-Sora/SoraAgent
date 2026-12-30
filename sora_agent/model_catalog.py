@@ -11,6 +11,10 @@ from dataclasses import dataclass
 
 FALLBACK_CONTEXT_WINDOW = 128_000
 
+#: Reasoning effort levels accepted by ``provider.reasoning_effort``.
+_REASONING_EFFORTS = ("low", "medium", "high", "xhigh", "max")
+_REASONING_BASIC = ("low", "medium", "high")
+
 
 @dataclass(frozen=True)
 class ModelInfo:
@@ -23,6 +27,10 @@ class ModelInfo:
     #: API (either exclusively or because function/parallel tool calling is
     #: only available there).
     api: str = "chat"
+    #: Reasoning effort levels the model accepts; empty means none/unknown.
+    reasoning_efforts: tuple[str, ...] = ()
+    #: Model-side default effort when the user has not configured one.
+    default_reasoning_effort: str = ""
 
     def __post_init__(self) -> None:
         if self.api not in {"chat", "responses"}:
@@ -93,6 +101,7 @@ PROVIDERS: tuple[ProviderInfo, ...] = (
                 "GPT-6.3 Astra",
                 vision=True,
                 api="responses",
+                reasoning_efforts=_REASONING_EFFORTS,
             ),
             ModelInfo(
                 "gpt-6.2-astra",
@@ -100,6 +109,7 @@ PROVIDERS: tuple[ProviderInfo, ...] = (
                 "GPT-6.2 Astra",
                 vision=True,
                 api="responses",
+                reasoning_efforts=_REASONING_EFFORTS,
             ),
             ModelInfo(
                 "gpt-6.2-sol",
@@ -107,6 +117,7 @@ PROVIDERS: tuple[ProviderInfo, ...] = (
                 "GPT-6.2 Sol",
                 vision=True,
                 api="responses",
+                reasoning_efforts=_REASONING_EFFORTS,
             ),
             ModelInfo(
                 "gpt-6.1-sol",
@@ -114,17 +125,43 @@ PROVIDERS: tuple[ProviderInfo, ...] = (
                 "GPT-6.1 Sol",
                 vision=True,
                 api="responses",
+                reasoning_efforts=_REASONING_EFFORTS,
             ),
-            ModelInfo("gpt-6.1-terra", 922_000, "GPT-6.1 Terra", vision=True),
-            ModelInfo("gpt-6-astra", 922_000, "GPT-6 Astra", vision=True),
-            ModelInfo("gpt-6-luna", 922_000, "GPT-6 Luna", vision=True),
-            ModelInfo("gpt-6-sol", 922_000, "GPT-6 Sol", vision=True),
+            ModelInfo(
+                "gpt-6.1-terra",
+                922_000,
+                "GPT-6.1 Terra",
+                vision=True,
+                reasoning_efforts=_REASONING_EFFORTS,
+            ),
+            ModelInfo(
+                "gpt-6-astra",
+                922_000,
+                "GPT-6 Astra",
+                vision=True,
+                reasoning_efforts=_REASONING_EFFORTS,
+            ),
+            ModelInfo(
+                "gpt-6-luna",
+                922_000,
+                "GPT-6 Luna",
+                vision=True,
+                reasoning_efforts=_REASONING_EFFORTS,
+            ),
+            ModelInfo(
+                "gpt-6-sol",
+                922_000,
+                "GPT-6 Sol",
+                vision=True,
+                reasoning_efforts=_REASONING_EFFORTS,
+            ),
             ModelInfo(
                 "gpt-5.6-sol",
                 922_000,
                 "GPT-5.6 Sol",
                 vision=True,
                 api="responses",
+                reasoning_efforts=_REASONING_EFFORTS,
             ),
             ModelInfo(
                 "gpt-5.6-terra",
@@ -132,6 +169,7 @@ PROVIDERS: tuple[ProviderInfo, ...] = (
                 "GPT-5.6 Terra",
                 vision=True,
                 api="responses",
+                reasoning_efforts=_REASONING_EFFORTS,
             ),
             ModelInfo(
                 "gpt-5.6-luna",
@@ -139,32 +177,66 @@ PROVIDERS: tuple[ProviderInfo, ...] = (
                 "GPT-5.6 Luna",
                 vision=True,
                 api="responses",
+                reasoning_efforts=_REASONING_EFFORTS,
             ),
-            ModelInfo("gpt-5.5", 922_000, "GPT-5.5", vision=True),
-            ModelInfo("gpt-5.4", 922_000, "GPT-5.4", vision=True),
+            ModelInfo(
+                "gpt-5.5",
+                922_000,
+                "GPT-5.5",
+                vision=True,
+                reasoning_efforts=_REASONING_BASIC,
+            ),
+            ModelInfo(
+                "gpt-5.4",
+                922_000,
+                "GPT-5.4",
+                vision=True,
+                reasoning_efforts=_REASONING_BASIC,
+            ),
             ModelInfo(
                 "gpt-5.4-pro",
                 922_000,
                 "GPT-5.4 Pro",
                 vision=True,
                 api="responses",
+                reasoning_efforts=_REASONING_EFFORTS,
             ),
-            ModelInfo("gpt-5.4-mini", 272_000, "GPT-5.4 mini", vision=True),
-            ModelInfo("gpt-5.4-nano", 272_000, "GPT-5.4 nano", vision=True),
+            ModelInfo(
+                "gpt-5.4-mini",
+                272_000,
+                "GPT-5.4 mini",
+                vision=True,
+                reasoning_efforts=_REASONING_BASIC,
+            ),
+            ModelInfo(
+                "gpt-5.4-nano",
+                272_000,
+                "GPT-5.4 nano",
+                vision=True,
+                reasoning_efforts=_REASONING_BASIC,
+            ),
             ModelInfo(
                 "gpt-5.3-codex",
                 272_000,
                 "GPT-5.3 Codex",
                 vision=True,
                 api="responses",
+                reasoning_efforts=_REASONING_EFFORTS,
             ),
-            ModelInfo("gpt-5.2", 272_000, "GPT-5.2", vision=True),
+            ModelInfo(
+                "gpt-5.2",
+                272_000,
+                "GPT-5.2",
+                vision=True,
+                reasoning_efforts=_REASONING_BASIC,
+            ),
             ModelInfo(
                 "gpt-5.2-codex",
                 272_000,
                 "GPT-5.2 Codex",
                 vision=True,
                 api="responses",
+                reasoning_efforts=_REASONING_EFFORTS,
             ),
             ModelInfo(
                 "gpt-5.1-codex",
@@ -172,6 +244,7 @@ PROVIDERS: tuple[ProviderInfo, ...] = (
                 "GPT-5.1 Codex",
                 vision=True,
                 api="responses",
+                reasoning_efforts=_REASONING_EFFORTS,
             ),
             ModelInfo(
                 "gpt-5.1-codex-mini",
@@ -179,6 +252,7 @@ PROVIDERS: tuple[ProviderInfo, ...] = (
                 "GPT-5.1 Codex mini",
                 vision=True,
                 api="responses",
+                reasoning_efforts=_REASONING_BASIC,
             ),
             ModelInfo(
                 "gpt-5.1-codex-max",
@@ -186,16 +260,36 @@ PROVIDERS: tuple[ProviderInfo, ...] = (
                 "GPT-5.1 Codex max",
                 vision=True,
                 api="responses",
+                reasoning_efforts=_REASONING_EFFORTS,
             ),
-            ModelInfo("gpt-5", 272_000, "GPT-5", vision=True),
-            ModelInfo("gpt-5-mini", 272_000, "GPT-5 mini", vision=True),
-            ModelInfo("gpt-5-nano", 272_000, "GPT-5 nano", vision=True),
+            ModelInfo(
+                "gpt-5",
+                272_000,
+                "GPT-5",
+                vision=True,
+                reasoning_efforts=_REASONING_BASIC,
+            ),
+            ModelInfo(
+                "gpt-5-mini",
+                272_000,
+                "GPT-5 mini",
+                vision=True,
+                reasoning_efforts=_REASONING_BASIC,
+            ),
+            ModelInfo(
+                "gpt-5-nano",
+                272_000,
+                "GPT-5 nano",
+                vision=True,
+                reasoning_efforts=_REASONING_BASIC,
+            ),
             ModelInfo(
                 "gpt-5-codex",
                 272_000,
                 "GPT-5 Codex",
                 vision=True,
                 api="responses",
+                reasoning_efforts=_REASONING_EFFORTS,
             ),
             ModelInfo("gpt-4.1", 1_047_576, "GPT-4.1", vision=True),
             ModelInfo("gpt-4.1-mini", 1_047_576, "GPT-4.1 mini", vision=True),
@@ -207,8 +301,20 @@ PROVIDERS: tuple[ProviderInfo, ...] = (
                 "GPT-4o mini (legacy)",
                 vision=True,
             ),
-            ModelInfo("o3", 200_000, "o3", vision=True),
-            ModelInfo("o4-mini", 200_000, "o4-mini", vision=True),
+            ModelInfo(
+                "o3",
+                200_000,
+                "o3",
+                vision=True,
+                reasoning_efforts=_REASONING_BASIC,
+            ),
+            ModelInfo(
+                "o4-mini",
+                200_000,
+                "o4-mini",
+                vision=True,
+                reasoning_efforts=_REASONING_BASIC,
+            ),
         ),
     ),
     ProviderInfo(
@@ -261,6 +367,8 @@ PROVIDERS: tuple[ProviderInfo, ...] = (
                 "GPT-6.3 Astra",
                 vision=True,
                 api="responses",
+                reasoning_efforts=_REASONING_EFFORTS,
+                default_reasoning_effort="low",
             ),
             ModelInfo(
                 "gpt-6.2-astra",
@@ -268,6 +376,8 @@ PROVIDERS: tuple[ProviderInfo, ...] = (
                 "GPT-6.2 Astra",
                 vision=True,
                 api="responses",
+                reasoning_efforts=_REASONING_EFFORTS,
+                default_reasoning_effort="low",
             ),
             ModelInfo(
                 "gpt-6.2-sol",
@@ -275,6 +385,8 @@ PROVIDERS: tuple[ProviderInfo, ...] = (
                 "GPT-6.2 Sol",
                 vision=True,
                 api="responses",
+                reasoning_efforts=_REASONING_EFFORTS,
+                default_reasoning_effort="medium",
             ),
             ModelInfo(
                 "gpt-6.1-terra",
@@ -282,6 +394,8 @@ PROVIDERS: tuple[ProviderInfo, ...] = (
                 "GPT-6.1 Terra",
                 vision=True,
                 api="responses",
+                reasoning_efforts=_REASONING_EFFORTS,
+                default_reasoning_effort="low",
             ),
             ModelInfo(
                 "gpt-6.1-sol",
@@ -289,6 +403,8 @@ PROVIDERS: tuple[ProviderInfo, ...] = (
                 "GPT-6.1 Sol",
                 vision=True,
                 api="responses",
+                reasoning_efforts=_REASONING_EFFORTS,
+                default_reasoning_effort="low",
             ),
             ModelInfo(
                 "gpt-6-astra",
@@ -296,6 +412,8 @@ PROVIDERS: tuple[ProviderInfo, ...] = (
                 "GPT-6 Astra",
                 vision=True,
                 api="responses",
+                reasoning_efforts=_REASONING_EFFORTS,
+                default_reasoning_effort="low",
             ),
             ModelInfo(
                 "gpt-6-sol",
@@ -303,6 +421,8 @@ PROVIDERS: tuple[ProviderInfo, ...] = (
                 "GPT-6 Sol",
                 vision=True,
                 api="responses",
+                reasoning_efforts=_REASONING_EFFORTS,
+                default_reasoning_effort="medium",
             ),
             ModelInfo(
                 "gpt-6-luna",
@@ -310,6 +430,8 @@ PROVIDERS: tuple[ProviderInfo, ...] = (
                 "GPT-6 Luna",
                 vision=True,
                 api="responses",
+                reasoning_efforts=_REASONING_EFFORTS,
+                default_reasoning_effort="medium",
             ),
             ModelInfo(
                 "gpt-5.6-sol",
@@ -317,6 +439,8 @@ PROVIDERS: tuple[ProviderInfo, ...] = (
                 "GPT-5.6 Sol",
                 vision=True,
                 api="responses",
+                reasoning_efforts=_REASONING_EFFORTS,
+                default_reasoning_effort="low",
             ),
             ModelInfo(
                 "gpt-5.6-terra",
@@ -324,6 +448,8 @@ PROVIDERS: tuple[ProviderInfo, ...] = (
                 "GPT-5.6 Terra",
                 vision=True,
                 api="responses",
+                reasoning_efforts=_REASONING_EFFORTS,
+                default_reasoning_effort="medium",
             ),
             ModelInfo(
                 "gpt-5.6-luna",
@@ -331,6 +457,8 @@ PROVIDERS: tuple[ProviderInfo, ...] = (
                 "GPT-5.6 Luna",
                 vision=True,
                 api="responses",
+                reasoning_efforts=_REASONING_EFFORTS,
+                default_reasoning_effort="medium",
             ),
         ),
     ),
@@ -432,6 +560,18 @@ def supports_vision(kind: str, model: str) -> bool | None:
     """Return image-input support, or ``None`` for an unlisted model."""
     item = model_info(kind, model)
     return None if item is None else item.vision
+
+
+def reasoning_efforts_for(kind: str, model: str) -> tuple[str, ...]:
+    """Return the reasoning effort levels *model* accepts, or ``()``."""
+    item = model_info(kind, model)
+    return item.reasoning_efforts if item is not None else ()
+
+
+def default_reasoning_effort_for(kind: str, model: str) -> str:
+    """Return the catalogue default effort for *model*, or ``""``."""
+    item = model_info(kind, model)
+    return item.default_reasoning_effort if item is not None else ""
 
 
 def format_tokens(tokens: int) -> str:

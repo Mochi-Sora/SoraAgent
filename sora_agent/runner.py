@@ -79,6 +79,8 @@ class RunMetrics:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     total_tokens: int = 0
+    cached_tokens: int = 0
+    reasoning_tokens: int = 0
 
 
 @dataclass
@@ -210,6 +212,8 @@ class Runner:
                 metrics.prompt_tokens += turn.usage.prompt_tokens
                 metrics.completion_tokens += turn.usage.completion_tokens
                 metrics.total_tokens += turn.usage.total_tokens
+                metrics.cached_tokens += turn.usage.cached_tokens
+                metrics.reasoning_tokens += turn.usage.reasoning_tokens
 
             if cancelled():
                 stop_reason = "cancelled"
@@ -226,6 +230,7 @@ class Runner:
                             role="assistant",
                             content=turn.text,
                             tool_calls=calls,
+                            provider_items=list(turn.provider_items),
                         )
                     )
                     results: list[ToolResult] = []
@@ -258,7 +263,13 @@ class Runner:
                 recall_turn = True
 
             if not calls:
-                messages.append(Message("assistant", turn.text))
+                messages.append(
+                    Message(
+                        "assistant",
+                        turn.text,
+                        provider_items=list(turn.provider_items),
+                    )
+                )
                 steps.append(Step(index=index, turn=turn, tools=visible))
                 final_answer = turn.text
                 stop_reason = "completed"
@@ -269,6 +280,7 @@ class Runner:
                     role="assistant",
                     content=turn.text,
                     tool_calls=calls,
+                    provider_items=list(turn.provider_items),
                 )
             )
 

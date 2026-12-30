@@ -80,6 +80,9 @@ class Message:
     tool_calls: list[ToolCall] = field(default_factory=list)
     tool_call_id: str = ""
     name: str = ""
+    #: Opaque provider items replayed with this message (for example encrypted
+    #: reasoning items from the OpenAI Responses API). Never shown to users.
+    provider_items: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -89,6 +92,8 @@ class TokenUsage:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     total_tokens: int = 0
+    cached_tokens: int = 0
+    reasoning_tokens: int = 0
 
 
 @dataclass
@@ -98,6 +103,7 @@ class ModelTurn:
     text: str = ""
     tool_calls: list[ToolCall] = field(default_factory=list)
     usage: TokenUsage | None = None
+    provider_items: list[dict[str, Any]] = field(default_factory=list)
 
 
 class TurnProvider(Protocol):
@@ -466,6 +472,7 @@ class OpenAIChatProvider:
         stream_usage: bool = True,
         temperature: float | None = None,
         require_api_key: bool = True,
+        reasoning_effort: str | None = None,
     ) -> None:
         self.model = model
         self.api_key = (api_key or "").strip()
@@ -482,6 +489,8 @@ class OpenAIChatProvider:
         self.temperature = (
             None if temperature is None else float(temperature)
         )
+        effort = (reasoning_effort or "").strip().lower()
+        self.reasoning_effort = effort or None
 
     def complete_turn(
         self, messages: list[Message], tools: list[Tool]
@@ -571,6 +580,8 @@ class OpenAIChatProvider:
         }
         if self.temperature is not None:
             payload["temperature"] = self.temperature
+        if self.reasoning_effort:
+            payload["reasoning_effort"] = self.reasoning_effort
         if tools:
             payload["tools"] = [
                 {"type": "function", "function": tool.schema} for tool in tools
@@ -589,11 +600,31 @@ def _usage_from(raw: Any) -> TokenUsage | None:
     total = int(getattr(raw, "total_tokens", 0) or 0)
     if not (prompt or completion or total):
         return None
+    cached = _usage_detail(raw, "prompt_tokens_details", "cached_tokens")
+    reasoning = _usage_detail(raw, "completion_tokens_details", "reasoning_tokens")
     return TokenUsage(
         prompt_tokens=prompt,
         completion_tokens=completion,
         total_tokens=total or prompt + completion,
+        cached_tokens=cached,
+        reasoning_tokens=reasoning,
     )
+
+
+def _usage_detail(raw: Any, group: str, key: str) -> int:
+    container = getattr(raw, group, None)
+    if container is None and isinstance(raw, dict):
+        container = raw.get(group)
+    if container is None:
+        return 0
+    if isinstance(container, dict):
+        value = container.get(key, 0)
+    else:
+        value = getattr(container, key, 0)
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
 
 
 def _tool_calls(raw_calls: Sequence[Any]) -> list[ToolCall]:
@@ -697,6 +728,7 @@ def default_provider(
     api_key: str | None = None,
     base_url: str | None = None,
     temperature: float | None = None,
+    reasoning_effort: str | None = None,
 ) -> ModelProvider:
     """Build a provider from explicit values and environment defaults.
 
@@ -715,6 +747,7 @@ def default_provider(
             model=model,
             base_url=base_url,
             timeout=timeout,
+            reasoning_effort=reasoning_effort,
         )
     if kind in {"openai", "azure"}:
         resolved_model = model or os.getenv("OPENAI_MODEL", "gpt-5.4-mini")
@@ -731,6 +764,7 @@ def default_provider(
                 base_url=resolved_base,
                 timeout=timeout,
                 temperature=None,
+                reasoning_effort=reasoning_effort,
             )
         return OpenAIChatProvider(
             model=resolved_model,
@@ -738,6 +772,7 @@ def default_provider(
             base_url=resolved_base,
             timeout=timeout,
             temperature=temperature,
+            reasoning_effort=reasoning_effort,
         )
     if kind in {"deepseek", "ds"}:
         return OpenAIChatProvider(
@@ -752,6 +787,7 @@ def default_provider(
             ),
             timeout=timeout,
             temperature=temperature,
+            reasoning_effort=reasoning_effort,
         )
     if kind in {"qwen", "dashscope"}:
         return OpenAIChatProvider(
@@ -766,6 +802,7 @@ def default_provider(
             ),
             timeout=timeout,
             temperature=temperature,
+            reasoning_effort=reasoning_effort,
         )
     if kind in {"custom", "openai-compatible"}:
         if not base_url:
@@ -780,6 +817,7 @@ def default_provider(
             timeout=timeout,
             temperature=temperature,
             require_api_key=False,
+            reasoning_effort=reasoning_effort,
         )
     raise ValueError(f"unknown provider kind: {kind}")
 

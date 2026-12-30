@@ -43,6 +43,7 @@ PERSONALITY_BASES = (
 )
 WARMTH_LEVELS = ("very_cold", "cold", "neutral", "warm", "very_warm")
 APPROVAL_MODES = ("off", "ask")
+REASONING_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 WEB_SEARCH_PROVIDERS = (
     "auto",
     "duckduckgo",
@@ -219,6 +220,9 @@ class ProviderSettings:
     temperature: float = 0.7
     context_window: int = 272_000
     base_url: str | None = None
+    #: Optional reasoning effort override (``low|medium|high|xhigh|max``).
+    #: Unset means the model's own default.
+    reasoning_effort: str | None = None
 
     def __post_init__(self) -> None:
         self.kind = self.kind.strip().lower() or "openai"
@@ -229,6 +233,7 @@ class ProviderSettings:
         self.temperature = _as_float(self.temperature, 0.7, minimum=0.0, maximum=2.0)
         self.context_window = _as_int(self.context_window, 272_000, minimum=1_000)
         self.base_url = _as_optional_str(self.base_url)
+        self.reasoning_effort = _normalize_reasoning_effort(self.reasoning_effort)
 
     @classmethod
     def from_dict(cls, data: Any) -> ProviderSettings:
@@ -239,7 +244,23 @@ class ProviderSettings:
             temperature=_as_float(raw.get("temperature"), 0.7),
             context_window=_as_int(raw.get("context_window"), 272_000),
             base_url=_as_optional_str(raw.get("base_url")),
+            reasoning_effort=_as_optional_str(raw.get("reasoning_effort")),
         )
+
+
+def _normalize_reasoning_effort(value: Any) -> str | None:
+    text = _as_optional_str(value)
+    if text is None:
+        return None
+    folded = text.lower()
+    if folded in {"default", "auto", "none", "off"}:
+        return None
+    if folded not in REASONING_EFFORTS:
+        raise SettingsError(
+            "provider.reasoning_effort must be one of "
+            f"{', '.join(REASONING_EFFORTS)} (or default)"
+        )
+    return folded
 
 
 @dataclass

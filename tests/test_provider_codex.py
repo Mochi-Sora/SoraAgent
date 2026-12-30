@@ -30,6 +30,7 @@ from sora_agent.providers_codex import (
     CodexOAuthProvider,
     CodexVisionDescriber,
 )
+from sora_agent.session_context import use_session_key
 
 
 class _Stream(list):
@@ -201,6 +202,62 @@ def test_codex_provider_retries_401_with_forced_refresh(
     assert store.force_flags == [False, True]
     assert [client["api_key"] for client in clients] == ["tok-1", "tok-2"]
     assert len(requests) == 2
+
+
+def test_codex_provider_sends_cache_key_reasoning_and_session_headers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stream = _Stream([_completed("ok")])
+    clients, requests = _install_fake_openai(monkeypatch, [stream])
+    provider = CodexOAuthProvider(
+        model="gpt-6.3-astra",
+        token_store=FakeStore(),
+        reasoning_effort="high",
+    )
+
+    with use_session_key("desktop:main"):
+        provider.complete_turn([Message("user", "hi")], [])
+
+    request = requests[0]
+    assert request["reasoning"] == {"effort": "high"}
+    assert request["include"] == ["reasoning.encrypted_content"]
+    assert request["prompt_cache_key"]
+    assert request["store"] is False
+    headers = clients[0]["default_headers"]
+    assert headers["session-id"] == request["prompt_cache_key"]
+    assert headers["thread-id"] == request["prompt_cache_key"]
+
+
+def test_codex_provider_omits_reasoning_when_effort_unset(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stream = _Stream([_completed("ok")])
+    _clients, requests = _install_fake_openai(monkeypatch, [stream])
+    provider = CodexOAuthProvider(model="gpt-6.3-astra", token_store=FakeStore())
+
+    provider.complete_turn([Message("user", "hi")], [])
+
+    assert "reasoning" not in requests[0]
+    assert provider.reasoning_effort is None
+
+
+def test_codex_complete_payload_adds_vision_cache_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stream = _Stream([_completed("ok")])
+    _clients, requests = _install_fake_openai(monkeypatch, [stream])
+    provider = CodexOAuthProvider(model="gpt-6.3-astra", token_store=FakeStore())
+
+    provider.complete_payload({"model": "gpt-6.3-astra", "input": []})
+
+    assert requests[0]["prompt_cache_key"]
+
+
+def test_default_provider_passes_reasoning_effort_to_codex() -> None:
+    provider = default_provider("codex", reasoning_effort="low")
+
+    assert isinstance(provider, CodexOAuthProvider)
+    assert provider.reasoning_effort == "low"
 
 
 def test_codex_provider_requires_account_id(

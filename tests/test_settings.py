@@ -10,10 +10,12 @@ import pytest
 from sora_agent.model_catalog import (
     FALLBACK_CONTEXT_WINDOW,
     context_window_for,
+    default_reasoning_effort_for,
     format_tokens,
     model_info,
     provider_info,
     providers,
+    reasoning_efforts_for,
     responses_api_required,
     supports_vision,
 )
@@ -245,12 +247,41 @@ def test_legacy_tools_setting_migrates_to_boolean():
         lambda: PersonalitySettings(base="friendly", warmth="boiling"),
         lambda: ProviderSettings(temperature=2.5),
         lambda: ProviderSettings(context_window=10),
+        lambda: ProviderSettings(reasoning_effort="turbo"),
         lambda: ChannelSettings(parse_mode="BBCode"),
     ],
 )
 def test_invalid_settings_values_are_rejected(factory):
     with pytest.raises(SettingsError):
         factory()
+
+
+def test_reasoning_effort_setting_round_trips_and_validates():
+    assert ProviderSettings().reasoning_effort is None
+    assert ProviderSettings(reasoning_effort="HIGH").reasoning_effort == "high"
+    assert ProviderSettings(reasoning_effort="default").reasoning_effort is None
+    assert ProviderSettings(reasoning_effort="").reasoning_effort is None
+
+    loaded = Settings.from_dict({"provider": {"reasoning_effort": "xhigh"}})
+    assert loaded.provider.reasoning_effort == "xhigh"
+    assert loaded.to_dict()["provider"]["reasoning_effort"] == "xhigh"
+
+
+def test_model_catalog_reasoning_effort_metadata():
+    full = ("low", "medium", "high", "xhigh", "max")
+    assert reasoning_efforts_for("codex", "gpt-6.3-astra") == full
+    assert reasoning_efforts_for("openai", "gpt-6.3-astra") == full
+    assert reasoning_efforts_for("openai", "gpt-5.4-mini") == (
+        "low",
+        "medium",
+        "high",
+    )
+    assert reasoning_efforts_for("openai", "gpt-4o") == ()
+    assert reasoning_efforts_for("deepseek", "deepseek-flash") == ()
+    assert reasoning_efforts_for("openai", "some-future-model") == ()
+    assert default_reasoning_effort_for("codex", "gpt-6.3-astra") == "low"
+    assert default_reasoning_effort_for("codex", "gpt-6.2-sol") == "medium"
+    assert default_reasoning_effort_for("openai", "gpt-6.3-astra") == ""
 
 
 def test_web_search_settings_round_trip_and_validation():

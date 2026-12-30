@@ -20,6 +20,7 @@ from .providers import (
     _check_base_url,
 )
 from .providers_responses import (
+    cache_key_for,
     consume_response_stream,
     responses_payload,
 )
@@ -65,6 +66,7 @@ class CodexOAuthProvider:
         token_store: CodexTokenSource | None = None,
         base_url: str | None = None,
         timeout: float = 30.0,
+        reasoning_effort: str | None = None,
     ) -> None:
         resolved_model = (
             (model or "").strip()
@@ -82,15 +84,27 @@ class CodexOAuthProvider:
         self.model = resolved_model
         self.base_url = resolved_base
         self.timeout = timeout
+        effort = (reasoning_effort or "").strip().lower()
+        self.reasoning_effort = effort or None
         self.token_store: CodexTokenSource = token_store or CodexTokenStore()
+
+    def _payload(
+        self, messages: list[Message], tools: list[Tool]
+    ) -> dict[str, Any]:
+        return responses_payload(
+            self.model,
+            messages,
+            tools,
+            stream=True,
+            reasoning_effort=self.reasoning_effort,
+            prompt_cache_key=cache_key_for("chat"),
+            include_encrypted_reasoning=True,
+        )
 
     def complete_turn(
         self, messages: list[Message], tools: list[Tool]
     ) -> ModelTurn:
-        payload = responses_payload(
-            self.model, messages, tools, stream=True
-        )
-        return self._run_payload(payload)
+        return self._run_payload(self._payload(messages, tools))
 
     def stream_turn(
         self,
@@ -100,11 +114,10 @@ class CodexOAuthProvider:
         *,
         should_stop: Callable[[], bool] | None = None,
     ) -> ModelTurn:
-        payload = responses_payload(
-            self.model, messages, tools, stream=True
-        )
         return self._run_payload(
-            payload, on_delta=on_delta, should_stop=should_stop
+            self._payload(messages, tools),
+            on_delta=on_delta,
+            should_stop=should_stop,
         )
 
     def complete(self, messages: list[Message], tools: list[Tool]) -> str:
@@ -112,6 +125,8 @@ class CodexOAuthProvider:
 
     def complete_payload(self, payload: dict[str, Any]) -> ModelTurn:
         """Run a raw Responses payload (used by the vision describer)."""
+        if "prompt_cache_key" not in payload:
+            payload = {**payload, "prompt_cache_key": cache_key_for("vision")}
         return self._run_payload(payload)
 
     def _run_payload(
@@ -160,6 +175,7 @@ class CodexOAuthProvider:
                 "CodexOAuthProvider requires the optional 'openai' package. "
                 "Install it with: pip install 'sora-agent[openai]'"
             ) from exc
+        session_id = cache_key_for("chat")
         return openai.OpenAI(
             api_key=tokens.access_token,
             base_url=self.base_url,
@@ -168,6 +184,8 @@ class CodexOAuthProvider:
                 "chatgpt-account-id": tokens.account_id,
                 "originator": CODEX_ORIGINATOR,
                 "User-Agent": CODEX_USER_AGENT,
+                "session-id": session_id,
+                "thread-id": session_id,
             },
         )
 

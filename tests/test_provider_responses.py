@@ -17,10 +17,12 @@ from sora_agent.providers import (
 from sora_agent.providers_responses import (
     OpenAIResponsesProvider,
     ProviderResponseError,
+    cache_key_for,
     consume_response_stream,
     responses_payload,
     turn_from_response,
 )
+from sora_agent.session_context import use_session_key
 from sora_agent.tools import Tool
 
 
@@ -356,3 +358,179 @@ def test_default_openai_model_stays_chat_completions(
 
     assert isinstance(provider, OpenAIChatProvider)
     assert provider.model == "gpt-5.4-mini"
+
+
+def test_responses_payload_keeps_trailing_system_as_developer_item() -> None:
+    messages = [
+        Message("system", "Be concise."),
+        Message("user", "hi"),
+        Message("assistant", "hello"),
+        Message("system", "## CURRENT TIME\n10:00"),
+    ]
+
+    payload = responses_payload("gpt-6.3-astra", messages, [], stream=True)
+
+    assert payload["instructions"] == "Be concise."
+    assert payload["input"] == [
+        {"role": "user", "content": "hi"},
+        {"role": "assistant", "content": "hello"},
+        {"role": "developer", "content": "## CURRENT TIME\n10:00"},
+    ]
+
+
+def test_responses_payload_prefix_is_stable_when_clock_tail_changes() -> None:
+    base = [
+        Message("system", "Be concise."),
+        Message("user", "hi"),
+        Message("assistant", "hello"),
+    ]
+    first = responses_payload(
+        "gpt-6.3-astra",
+        [*base, Message("system", "## CURRENT TIME\n10:00")],
+        [],
+        stream=True,
+        prompt_cache_key="cache-1",
+    )
+    second = responses_payload(
+        "gpt-6.3-astra",
+        [*base, Message("system", "## CURRENT TIME\n10:30")],
+        [],
+        stream=True,
+        prompt_cache_key="cache-1",
+    )
+
+    assert first["instructions"] == second["instructions"]
+    assert first["input"][:-1] == second["input"][:-1]
+    assert first["prompt_cache_key"] == second["prompt_cache_key"] == "cache-1"
+
+
+def test_responses_payload_replays_provider_items_before_assistant_text() -> None:
+    reasoning = {
+        "type": "reasoning",
+        "id": "rs_1",
+        "summary": [],
+        "encrypted_content": "opaque",
+    }
+    messages = [
+        Message("user", "hi"),
+        Message("assistant", "hello", provider_items=[reasoning]),
+        Message("user", "again"),
+    ]
+
+    payload = responses_payload("gpt-6.3-astra", messages, [], stream=True)
+
+    assert payload["input"] == [
+        {"role": "user", "content": "hi"},
+        reasoning,
+        {"role": "assistant", "content": "hello"},
+        {"role": "user", "content": "again"},
+    ]
+
+
+def test_responses_payload_sets_reasoning_cache_key_and_include() -> None:
+    payload = responses_payload(
+        "gpt-6.3-astra",
+        [Message("user", "hi")],
+        [],
+        stream=True,
+        reasoning_effort="High",
+        prompt_cache_key="cache-1",
+        include_encrypted_reasoning=True,
+    )
+
+    assert payload["reasoning"] == {"effort": "high"}
+    assert payload["prompt_cache_key"] == "cache-1"
+    assert payload["include"] == ["reasoning.encrypted_content"]
+
+
+def test_cache_key_is_stable_per_session_and_purpose() -> None:
+    with use_session_key("desktop:main"):
+        first = cache_key_for("chat")
+        again = cache_key_for("chat")
+        vision = cache_key_for("vision")
+    with use_session_key("telegram:42"):
+        other = cache_key_for("chat")
+
+    assert first == again
+    assert first != vision
+    assert first != other
+
+
+def test_turn_from_response_reads_cached_and_reasoning_tokens() -> None:
+    response = SimpleNamespace(
+        output=[
+            SimpleNamespace(
+                type="message",
+                content=[SimpleNamespace(type="output_text", text="Hello")],
+            )
+        ],
+        usage=SimpleNamespace(
+            input_tokens=10,
+            output_tokens=5,
+            total_tokens=15,
+            input_tokens_details=SimpleNamespace(cached_tokens=6),
+            output_tokens_details=SimpleNamespace(reasoning_tokens=3),
+        ),
+        error=None,
+    )
+
+    turn = turn_from_response(response)
+
+    assert turn.usage is not None
+    assert turn.usage.cached_tokens == 6
+    assert turn.usage.reasoning_tokens == 3
+
+
+def test_turn_from_response_collects_encrypted_reasoning_items() -> None:
+    response = SimpleNamespace(
+        output=[
+            SimpleNamespace(
+                type="reasoning",
+                id="rs_1",
+                summary=[SimpleNamespace(type="summary_text", text="thinking")],
+                encrypted_content="ciphertext",
+            ),
+            SimpleNamespace(
+                type="message",
+                content=[SimpleNamespace(type="output_text", text="done")],
+            ),
+        ],
+        usage=None,
+        error=None,
+    )
+
+    turn = turn_from_response(response)
+
+    assert turn.text == "done"
+    assert turn.provider_items == [
+        {
+            "type": "reasoning",
+            "id": "rs_1",
+            "summary": [{"type": "summary_text", "text": "thinking"}],
+            "encrypted_content": "ciphertext",
+        }
+    ]
+
+
+def test_responses_stream_collects_reasoning_items_without_completed_event() -> None:
+    stream = _Stream(
+        [
+            SimpleNamespace(
+                type="response.output_item.done",
+                output_index=0,
+                item=SimpleNamespace(
+                    type="reasoning",
+                    id="rs_9",
+                    encrypted_content="cipher",
+                ),
+            ),
+            SimpleNamespace(type="response.output_text.delta", delta="ok"),
+        ]
+    )
+
+    turn = consume_response_stream(stream, lambda _: None)
+
+    assert turn.text == "ok"
+    assert turn.provider_items == [
+        {"type": "reasoning", "id": "rs_9", "encrypted_content": "cipher"}
+    ]

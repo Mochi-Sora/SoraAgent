@@ -107,6 +107,29 @@ def test_round_trip_preserves_messages_and_tool_calls(tmp_path: Path):
     assert all(entry.ts for entry in entries)
 
 
+def test_round_trip_preserves_provider_items(tmp_path: Path):
+    store = UnifiedSessionStore(tmp_path)
+    reasoning = {
+        "type": "reasoning",
+        "id": "rs_1",
+        "summary": [],
+        "encrypted_content": "ciphertext",
+    }
+    store.save(
+        [
+            Message("user", "hi"),
+            Message("assistant", "hello", provider_items=[reasoning]),
+        ]
+    )
+
+    loaded = store.load()
+
+    assert loaded[1].provider_items == [reasoning]
+    record = json.loads(store.path().read_text(encoding="utf-8"))
+    assert record["messages"][1]["provider_items"] == [reasoning]
+    assert "provider_items" not in record["messages"][0]
+
+
 def test_arbitrary_legacy_keys_always_resolve_to_the_one_history_file(
     tmp_path: Path,
 ):

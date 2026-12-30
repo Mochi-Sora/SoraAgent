@@ -119,6 +119,7 @@ def build_provider(
     api_key: str | None = None,
     temperature: float | None = None,
     timeout: float | None = None,
+    reasoning_effort: str | None = None,
 ) -> Any:
     """Build the configured provider with env overrides applied."""
     secrets = secrets or {}
@@ -164,6 +165,15 @@ def build_provider(
             env_timeout if env_timeout is not None else settings.limits.provider_timeout
         )
     )
+    resolved_effort = (
+        reasoning_effort
+        if reasoning_effort is not None
+        else (
+            os.getenv("SORA_REASONING_EFFORT", "").strip()
+            or (settings.provider.reasoning_effort if same_as_config else None)
+            or None
+        )
+    )
 
     if resolved_kind in {"mock", "demo"}:
         return default_provider("mock", timeout=resolved_timeout)
@@ -179,6 +189,7 @@ def build_provider(
         api_key=resolved_key,
         base_url=resolved_base or None,
         temperature=resolved_temperature,
+        reasoning_effort=resolved_effort,
     )
 
 
