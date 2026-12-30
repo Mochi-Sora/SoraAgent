@@ -45,6 +45,8 @@ from .settings import (
 
 log = logging.getLogger(__name__)
 
+_UNSET = object()
+
 
 class ProviderControlError(ValueError):
     """The requested provider change is invalid for the active model."""
@@ -118,55 +120,122 @@ class ProviderResolver:
 
     def set_reasoning_effort(self, value: str | None) -> ProviderState:
         """Persist a reasoning effort override (``None`` clears it)."""
+        return self.set_options(reasoning_effort=value)
+
+    def set_options(
+        self,
+        *,
+        model: Any = _UNSET,
+        reasoning_effort: Any = _UNSET,
+    ) -> ProviderState:
+        """Persist model and/or reasoning effort changes and rebuild."""
+        if model is _UNSET and reasoning_effort is _UNSET:
+            raise ProviderControlError("nothing to update")
         with self._lock:
             self._refresh_locked()
             state = self._resolve_locked()[0]
-            cleaned = clean_reasoning_effort(value)
-            if cleaned is not None:
-                if cleaned not in REASONING_EFFORTS:
+            settings = self._settings
+            kind = state.kind
+            catalog_kind = canonical_kind(kind)
+            same_as_config = kind == (settings.provider.kind or "").lower()
+            if model is _UNSET:
+                target_model = (
+                    settings.provider.model if same_as_config else state.model
+                )
+            elif model is None:
+                target_model = default_model(catalog_kind)
+                if not target_model:
+                    raise ProviderControlError(
+                        f"provider {kind!r} has no default model to reset to"
+                    )
+            elif isinstance(model, str) and model.strip():
+                target_model = model.strip()
+            else:
+                raise ProviderControlError(
+                    "model must be a non-empty string or null"
+                )
+            if reasoning_effort is _UNSET:
+                target_effort = (
+                    settings.provider.reasoning_effort if same_as_config else None
+                )
+            else:
+                target_effort = clean_reasoning_effort(reasoning_effort)
+                if (
+                    target_effort is not None
+                    and target_effort not in REASONING_EFFORTS
+                ):
                     raise ProviderControlError(
                         "reasoning effort must be one of "
                         f"{', '.join(REASONING_EFFORTS)}"
                     )
-                if not state.supported_efforts:
-                    raise ProviderControlError(
-                        f"{state.model} does not accept a reasoning effort "
-                        "setting"
-                    )
-                if cleaned not in state.supported_efforts:
-                    raise ProviderControlError(
-                        f"{state.model} does not support reasoning effort "
-                        f"{cleaned!r} (choose "
-                        f"{', '.join(state.supported_efforts)} or default)"
-                    )
-            if self._overrides.get("reasoning_effort") is not None:
+            if (
+                self._overrides.get("model") is not None
+                and target_model != state.model
+            ):
                 raise ProviderControlError(
-                    "a command-line reasoning override is active for this "
-                    "session"
+                    "a command-line model override is active for this session"
                 )
-            env_value = clean_reasoning_effort(
+            env_model = os.getenv(model_env(catalog_kind), "").strip()
+            if env_model and env_model != target_model:
+                raise ProviderControlError(
+                    f"{model_env(catalog_kind)} is set in the environment and "
+                    "takes precedence over the saved model"
+                )
+            if (
+                self._overrides.get("reasoning_effort") is not None
+                and reasoning_effort is not _UNSET
+            ):
+                raise ProviderControlError(
+                    "a command-line reasoning override is active for this session"
+                )
+            env_effort = clean_reasoning_effort(
                 os.getenv("SORA_REASONING_EFFORT", "")
             )
-            if env_value and env_value != cleaned:
+            if (
+                reasoning_effort is not _UNSET
+                and env_effort
+                and env_effort != target_effort
+            ):
                 raise ProviderControlError(
                     "SORA_REASONING_EFFORT is set in the environment and takes "
                     "precedence over the saved setting"
                 )
-
+            effective_effort = env_effort or target_effort
+            if effective_effort is not None:
+                supported = reasoning_efforts_for(catalog_kind, target_model)
+                if not supported:
+                    raise ProviderControlError(
+                        f"{target_model} does not accept a reasoning effort "
+                        "setting"
+                    )
+                if effective_effort not in supported:
+                    raise ProviderControlError(
+                        f"{target_model} does not support reasoning effort "
+                        f"{effective_effort!r} (choose "
+                        f"{', '.join(supported)} or default)"
+                    )
             previous_settings = self._settings
-            previous_effort = previous_settings.provider.reasoning_effort
             try:
                 persisted = load_settings() or previous_settings
             except SettingsError:
                 persisted = previous_settings
-            persisted.provider.reasoning_effort = cleaned
+            previous_persisted = (
+                persisted.provider.model,
+                persisted.provider.reasoning_effort,
+            )
+            persisted.provider.model = target_model
+            if reasoning_effort is not _UNSET:
+                persisted.provider.reasoning_effort = target_effort
             save_settings(persisted)
             self._settings = persisted
             self._config_stamp = _file_stamp(config_path())
             try:
                 self._provider = self._build_locked()
             except Exception:
-                persisted.provider.reasoning_effort = previous_effort
+                (
+                    persisted.provider.model,
+                    persisted.provider.reasoning_effort,
+                ) = previous_persisted
                 save_settings(persisted)
                 self._settings = previous_settings
                 self._config_stamp = _file_stamp(config_path())

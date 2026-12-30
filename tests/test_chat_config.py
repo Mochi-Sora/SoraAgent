@@ -71,6 +71,68 @@ class ReasoningProvider(PlainProvider):
         )
 
 
+def test_chat_handler_records_inbound_message_id_and_edit_turn(
+    tmp_path,
+):
+    store = UnifiedSessionStore(tmp_path / "session")
+    provider = PlainProvider("first answer")
+    handler = ChatHandler(
+        provider,
+        max_steps=1,
+        clock=False,
+        quality=False,
+        sessions=store,
+        delegate=False,
+    )
+
+    handler.handle(
+        InboundMessage(
+            "cli",
+            "local",
+            "u",
+            "original",
+            metadata={"message_id": "m-custom"},
+        )
+    )
+    loaded = store.load()
+    assert loaded[0].message_id == "m-custom"
+    assert loaded[0].content == "original"
+    assert loaded[1].role == "assistant" and loaded[1].message_id
+
+    edited = handler.edit_user_message("m-custom", "edited question")
+    assert edited is not None and edited.content == "edited question"
+    assert [message.content for message in store.load()] == [
+        "edited question"
+    ]
+
+    provider.text = "second answer"
+    reply = handler.handle(
+        InboundMessage(
+            "cli",
+            "local",
+            "u",
+            "edited question",
+            metadata={"message_id": "m-custom"},
+        ),
+        record_user=False,
+    )
+
+    assert reply == "second answer"
+    sent_users = [
+        message.content
+        for message in provider.calls[-1]
+        if message.role == "user"
+    ]
+    assert sent_users == ["edited question"]
+    loaded = store.load()
+    assert [(message.role, message.content) for message in loaded] == [
+        ("user", "edited question"),
+        ("assistant", "second answer"),
+    ]
+    assert loaded[0].message_id == "m-custom"
+    assert loaded[1].message_id
+
+
 def test_chat_history_persists_final_reasoning_items(tmp_path):
     store = UnifiedSessionStore(tmp_path / "session")
     handler = ChatHandler(

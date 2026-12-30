@@ -40,7 +40,7 @@ from .context_budget import (
     fit_attachment_context,
     fit_context,
 )
-from .sessions import UNIFIED_SESSION_KEY, UnifiedSessionStore
+from .sessions import UNIFIED_SESSION_KEY, UnifiedSessionStore, new_message_id
 from .types import (
     STREAM_DELTA_KIND,
     STREAM_END_KIND,
@@ -364,12 +364,47 @@ class ChatHandler:
             return self.memory_user_id[:200] or "sora"
         return f"{inbound.channel}:{sender}"[:200]
 
-    def handle(self, inbound: InboundMessage) -> str | TurnReply:
-        """Run one turn; concurrent callers wait for the running turn."""
-        with self._turn_lock:
-            return self._handle_locked(inbound)
+    def handle(
+        self, inbound: InboundMessage, *, record_user: bool = True
+    ) -> str | TurnReply:
+        """Run one turn; concurrent callers wait for the running turn.
 
-    def _handle_locked(self, inbound: InboundMessage) -> str | TurnReply:
+        ``record_user=False`` is used after a stored user message was edited in
+        place: the edited message is already the last history entry, so only
+        the new assistant reply is persisted.
+        """
+        with self._turn_lock:
+            return self._handle_locked(inbound, record_user=record_user)
+
+    def edit_user_message(self, message_id: str, text: str) -> Message | None:
+        """Replace a stored user message with ``text`` and drop the suffix.
+
+        Returns the updated message, or ``None`` when the id is unknown or the
+        target is not a user message.  Callers must ensure no turn is running.
+        """
+        cleaned = str(text)
+        if not cleaned.strip():
+            return None
+        if self.sessions is not None:
+            try:
+                entry = self.sessions.edit_user_message(message_id, cleaned)
+            except Exception as exc:  # noqa: BLE001 - history must fail open
+                log.warning("conversation edit failed: %s", exc)
+                return None
+            return entry.message if entry is not None else None
+        with self._lock:
+            for index, message in enumerate(self._history):
+                if message.role == "user" and message.message_id == message_id:
+                    edited = Message(
+                        role="user", content=cleaned, message_id=message_id
+                    )
+                    self._history = [*self._history[:index], edited]
+                    return edited
+        return None
+
+    def _handle_locked(
+        self, inbound: InboundMessage, *, record_user: bool = True
+    ) -> str | TurnReply:
         """Run one turn and return the text to send back."""
         key = UNIFIED_SESSION_KEY
         token = CancelToken()
@@ -395,15 +430,18 @@ class ChatHandler:
                 writer.delta(chunk, step)
 
         system_prompt = self._prompt()
-        attachment_context = self._attachment_context(inbound)
-        attachment_message = (
-            Message(
-                "user",
-                wrap_untrusted("attachments", attachment_context),
+        if record_user:
+            attachment_context = self._attachment_context(inbound)
+            attachment_message = (
+                Message(
+                    "user",
+                    wrap_untrusted("attachments", attachment_context),
+                )
+                if attachment_context
+                else None
             )
-            if attachment_context
-            else None
-        )
+        else:
+            attachment_message = None
         messages = [Message("system", system_prompt)]
         extra_fixed = self._dynamic_prompt_texts(inbound.content)
         if attachment_message is not None:
@@ -416,12 +454,18 @@ class ChatHandler:
                 extra_fixed=extra_fixed,
             )
         )
-        if attachment_message is not None:
-            # Untrusted attachment data travels as a user turn before the
-            # actual request, never inside the system prompt.
-            messages.append(attachment_message)
-        user_message = Message("user", inbound.content)
-        messages.append(user_message)
+        user_message: Message | None = None
+        if record_user:
+            if attachment_message is not None:
+                # Untrusted attachment data travels as a user turn before the
+                # actual request, never inside the system prompt.
+                messages.append(attachment_message)
+            user_message = Message(
+                "user",
+                inbound.content,
+                message_id=str(inbound.metadata.get("message_id") or "").strip(),
+            )
+            messages.append(user_message)
         provider = self._provider_for()
         state = ChatState(
             session_id=key, user_id=self._principal_id(inbound)
@@ -451,9 +495,10 @@ class ChatHandler:
         except BaseException:
             # Keep the user's turn even when the provider/tool run failed,
             # unless a reset happened while this turn was running.
-            with self._lock:
-                if self._generation == generation:
-                    self._append_history([user_message])
+            if user_message is not None:
+                with self._lock:
+                    if self._generation == generation:
+                        self._append_history([user_message])
             raise
         finally:
             with contextlib.suppress(AttributeError):
@@ -483,8 +528,12 @@ class ChatHandler:
                 "assistant",
                 reply,
                 provider_items=_final_provider_items(run),
+                message_id=new_message_id(),
             )
-            self._append_history([user_message, assistant_message])
+            if user_message is not None:
+                self._append_history([user_message, assistant_message])
+            else:
+                self._append_history([assistant_message])
         delivered = writer.finish(run) if writer is not None else False
         if writer is None:
             return reply

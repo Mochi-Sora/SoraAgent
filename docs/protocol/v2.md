@@ -2,8 +2,8 @@
 
 | Field | Value |
 |---|---|
-| Status | 2.2.2 — Published 2026-12-27 |
-| Version | 2.2.2 |
+| Status | 2.3.0 — Published 2026-12-30 |
+| Version | 2.3.0 |
 | Owner | SoraAgent |
 | Canonical location | This document (`sora_agent/docs/protocol/v2.md`) |
 | Supersedes | SoraDesk ⇄ SoraAgent bridge protocol v1 (frozen) |
@@ -43,6 +43,16 @@
 > Adds the `max_outbox` limit and defines the per-connection outbox overflow
 > policy (oldest queued event frames are dropped first). The frame version
 > remains `2`.
+>
+> **2.3.0 (SoraAgent 0.6.0):** adds live model/reasoning control and message
+> editing: `chat.options` (read provider/model/reasoning options + catalog),
+> `chat.options.set` (persist `model`/`reasoning_effort`, rebuild the
+> provider, broadcast `chat.options.updated`), `chat.edit` (replace a stored
+> user message, drop the suffix, start a new turn) and `chat.message.edited`.
+> Unified history messages now carry stable persisted `message_id` values
+> (`m-…`, derived deterministically for legacy entries). Capabilities
+> `chat.options` and `chat.edit` are advertised by bridges that implement
+> them; the frame version remains `2`.
 
 ---
 
@@ -331,6 +341,9 @@ implemented in the v2 core.
 |---|---|---|---|
 | `chat.send` | request | Stable | `text`, `attachments?`; client `session_id` is deprecated and ignored |
 | `chat.history` | request | Stable | `limit?`, `before?`; returns the unified conversation history; scope `chat:read` |
+| `chat.options` | request | Stable (2.3.0) | Read provider, model, reasoning options and catalog; scope `chat:read`; capability `chat.options` |
+| `chat.options.set` | request | Stable (2.3.0) | `model?`, `reasoning_effort?` (null clears); persists and rebuilds the provider; scope `chat`; capability `chat.options` |
+| `chat.edit` | request | Stable (2.3.0) | `message_id`, `text`; replaces a stored user message, drops the suffix, starts a new turn; scope `chat`; capability `chat.edit` |
 | `chat.inject` | request | Experimental | Mid-turn steering; capability-gated |
 | `chat.interrupt` | request | Stable | `session_id`, `turn_id` |
 | `chat.approve` | request | Stable | `approval_id` |
@@ -344,6 +357,8 @@ implemented in the v2 core.
 | `chat.progress` | event | Stable | Ephemeral status |
 | `chat.approval` | event | Stable | Awaiting approve/deny |
 | `chat.turn.end` | event | Stable | Terminal per turn |
+| `chat.options.updated` | event | Stable (2.3.0) | New options snapshot after `chat.options.set` (topic `chat`) |
+| `chat.message.edited` | event | Stable (2.3.0) | A stored user message was replaced and the suffix dropped (topic `chat`) |
 
 Streaming rules:
 
@@ -389,6 +404,87 @@ constant `session_id: "main"`; clients do not select or create conversations.
   conversation returns an empty `messages` list and `next_cursor: null`.
 
 **Open item:** payload schemas, replacement semantics, and approval deadlines.
+
+### 10.1 `chat.options` and `chat.options.set` (2.3.0)
+
+`chat.options` returns the active provider/model and the reasoning choices
+for the current provider's catalog. Manual model ids (configured but not in
+the catalog) are reported as the current model but not listed in `models`.
+
+```json
+{
+  "v": 2, "id": "o-1", "type": "chat.options", "params": {}
+}
+```
+
+```json
+{
+  "v": 2, "id": "o-1", "ok": true,
+  "result": {
+    "provider": "codex",
+    "provider_label": "Codex (ChatGPT sign-in)",
+    "model": "gpt-6.3-astra",
+    "reasoning_effort": null,
+    "effective_reasoning_effort": "low",
+    "default_reasoning_effort": "low",
+    "supported_efforts": ["low", "medium", "high", "xhigh", "max"],
+    "models": [
+      {
+        "id": "gpt-6.3-astra",
+        "label": "GPT-6.3 Astra",
+        "context_window": 272000,
+        "vision": true,
+        "reasoning_efforts": ["low", "medium", "high", "xhigh", "max"],
+        "default_reasoning_effort": "low"
+      }
+    ]
+  }
+}
+```
+
+- `reasoning_effort` is the configured override (`null` when the model
+default applies); `effective_reasoning_effort` is what a turn will use
+(`reasoning_effort ?? default_reasoning_effort`).
+- `chat.options.set` accepts `model` (non-empty string, or `null` to reset to
+the provider default) and `reasoning_effort` (`low|medium|high|xhigh|max`,
+or `null` to clear). At least one key is required.
+- Values are persisted to SoraAgent's config and the provider is rebuilt in
+place; the request returns the same snapshot shape as `chat.options` and a
+`chat.options.updated` event is published on the `chat` topic.
+- Unsupported efforts, models without reasoning support, environment or
+command-line overrides, or a model reset with no provider default return
+`core.bad_request`; nothing changes.
+- `chat.options` requires scope `chat:read`; `chat.options.set` requires
+`chat`. Both advertise capability `chat.options`.
+
+### 10.2 `chat.edit` and `chat.message.edited` (2.3.0)
+
+```json
+{
+  "v": 2, "id": "e-1", "type": "chat.edit",
+  "params": {"message_id": "m-1a2b3c4d5e6f7788", "text": "Corrected question"}
+}
+```
+
+```json
+{
+  "v": 2, "id": "e-1", "ok": true,
+  "result": {"session_id": "main", "turn_id": "turn-…", "message_id": "m-1a2b3c4d5e6f7788"}
+}
+```
+
+- `chat.edit` targets a stored **user** message by persisted `message_id`.
+  The message's text is replaced, every later message is dropped, and a new
+  turn is started from the edited history (the user message is not appended
+  again).
+- While a turn is running the request fails with `chat.busy`.
+- Unknown ids, non-user targets, or empty text return `core.bad_request`.
+- Before new turn events stream, `chat.message.edited` is published on the
+  `chat` topic: `{session_id, message_id, text, ts}`. Clients update the
+  target bubble in place and remove everything after it.
+- Attachments recorded for that message id in a media sidecar stay attached;
+  editing is text-only.
+- Editing does not rewrite daily memory already recorded for the old turn.
 
 ---
 
@@ -671,7 +767,10 @@ Spec revisions: 2.0.0 published 2026-12-10 with SoraAgent 0.4.3; 2.1.0 published
 (scope enforcement clarified for `specialists.*`, `calendar.*`, and `media.*`;
 `chat.history` invalid-parameter errors documented as `core.bad_request`);
 2.2.2 published 2026-12-27 with SoraAgent 0.5.9 (pairing challenge
-reuse/expiry/bounds and the `max_outbox` limit).
+reuse/expiry/bounds and the `max_outbox` limit); 2.3.0 published 2026-12-30
+with SoraAgent 0.6.0 (`chat.options`, `chat.options.set`,
+`chat.options.updated`, `chat.edit`, `chat.message.edited`, stable history
+`message_id` values).
 
 ---
 
@@ -720,3 +819,4 @@ See [v1-to-v2.md](./v1-to-v2.md).
 | 2026-12-09 | Phase 2 core released in SoraAgent 0.4.2; open items updated |
 | 2026-12-10 | Published 2.0.0 with SoraAgent 0.4.3; v2 is the SoraDesk default; v1 deprecated |
 | 2026-12-10 | v1 removed in SoraAgent 0.4.4; v2 is the only supported protocol |
+| 2026-12-30 | Published 2.3.0 with SoraAgent 0.6.0: `chat.options`, `chat.options.set`, `chat.options.updated`, `chat.edit`, `chat.message.edited`, stable history message ids |

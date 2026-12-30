@@ -14,6 +14,8 @@ CAP_CHAT_SEND = "chat.send"
 CAP_CHAT_STREAMING = "chat.streaming"
 CAP_CHAT_APPROVALS = "chat.approvals"
 CAP_CHAT_HISTORY = "chat.history"
+CAP_CHAT_OPTIONS = "chat.options"
+CAP_CHAT_EDIT = "chat.edit"
 CAP_MEMORY_STATS = "memory.stats"
 CAP_MEMORY_SEARCH = "memory.search"
 CAP_CALENDAR_LIST = "calendar.list"
@@ -61,7 +63,9 @@ def supports(capabilities: Iterable[str], capability: str) -> bool:
 __all__ = [
     "CAP_CALENDAR_LIST",
     "CAP_CHAT_APPROVALS",
+    "CAP_CHAT_EDIT",
     "CAP_CHAT_HISTORY",
+    "CAP_CHAT_OPTIONS",
     "CAP_CHAT_SEND",
     "CAP_CHAT_STREAMING",
     "CAP_CORE_CANCEL",

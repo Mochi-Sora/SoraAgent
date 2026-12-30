@@ -84,6 +84,8 @@ class Message:
     #: Opaque provider items replayed with this message (for example encrypted
     #: reasoning items from the OpenAI Responses API). Never shown to users.
     provider_items: list[dict[str, Any]] = field(default_factory=list)
+    #: Stable conversation identifier for persisted history entries.
+    message_id: str = ""
 
 
 @dataclass

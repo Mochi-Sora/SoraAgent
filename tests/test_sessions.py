@@ -152,6 +152,85 @@ def test_session_reads_reuse_cache_and_detect_external_changes(tmp_path: Path):
     assert store.load()[0].content == "changed externally"
 
 
+def test_save_assigns_stable_message_ids(tmp_path: Path):
+    store = UnifiedSessionStore(tmp_path)
+    store.save([Message("user", "hello"), Message("assistant", "hi")])
+
+    loaded = store.load()
+    ids = [message.message_id for message in loaded]
+
+    assert all(item.startswith("m-") for item in ids)
+    assert len(set(ids)) == 2
+    assert [message.message_id for message in store.load()] == ids
+    record = json.loads(store.path().read_text(encoding="utf-8"))
+    assert record["messages"][0]["message_id"] == ids[0]
+    assert record["messages"][1]["message_id"] == ids[1]
+
+
+def test_legacy_entries_get_deterministic_message_ids(tmp_path: Path):
+    path = tmp_path / "history.json"
+    record = {
+        "version": 2,
+        "session_id": UNIFIED_SESSION_ID,
+        "updated_at": "2026-12-30T00:00:00+00:00",
+        "messages": [
+            {
+                "role": "user",
+                "content": "hello",
+                "ts": "2026-12-30T00:00:00+00:00",
+            },
+            {
+                "role": "assistant",
+                "content": "hi",
+                "ts": "2026-12-30T00:00:01+00:00",
+            },
+        ],
+    }
+    path.write_text(json.dumps(record), encoding="utf-8")
+
+    first = UnifiedSessionStore(tmp_path).load()
+    second = UnifiedSessionStore(tmp_path).load()
+
+    assert first[0].message_id.startswith("m-")
+    assert first[0].message_id != first[1].message_id
+    assert [message.message_id for message in first] == [
+        message.message_id for message in second
+    ]
+
+
+def test_edit_user_message_replaces_target_and_drops_suffix(
+    tmp_path: Path,
+):
+    store = UnifiedSessionStore(tmp_path)
+    store.save(
+        [
+            Message("user", "first"),
+            Message("assistant", "reply one"),
+            Message("user", "second"),
+            Message("assistant", "reply two"),
+        ]
+    )
+    loaded = store.load()
+    target = loaded[2]
+
+    edited = store.edit_user_message(target.message_id, "second, edited")
+
+    assert edited is not None
+    assert edited.message.content == "second, edited"
+    assert edited.message.message_id == target.message_id
+    remaining = store.load()
+    assert [(message.role, message.content) for message in remaining] == [
+        ("user", "first"),
+        ("assistant", "reply one"),
+        ("user", "second, edited"),
+    ]
+    assert remaining[0].message_id == loaded[0].message_id
+    assert remaining[2].message_id == target.message_id
+    assert store.edit_user_message("missing", "x") is None
+    assert store.edit_user_message(loaded[1].message_id, "x") is None
+    assert store.edit_user_message(target.message_id, "   ") is None
+
+
 def test_arbitrary_legacy_keys_always_resolve_to_the_one_history_file(
     tmp_path: Path,
 ):

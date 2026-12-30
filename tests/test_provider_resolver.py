@@ -8,6 +8,7 @@ from sora_agent.channels.chat import ChatHandler
 from sora_agent.channels.types import InboundMessage
 from sora_agent.provider_resolver import ProviderControlError, ProviderResolver
 from sora_agent.providers import ModelTurn, OpenAIChatProvider
+from sora_agent.providers_responses import OpenAIResponsesProvider
 from sora_agent.settings import (
     load_settings,
     recommended_settings,
@@ -104,6 +105,45 @@ def test_resolver_set_reasoning_effort_persists_and_validates() -> None:
     state = resolver.set_reasoning_effort("default")
     assert state.reasoning_effort is None
     assert _loaded().provider.reasoning_effort is None
+
+
+def test_resolver_set_options_changes_model_and_effort() -> None:
+    settings = _settings("gpt-5.4-mini")
+    save_settings(settings)
+    resolver = ProviderResolver(settings, {"OPENAI_API_KEY": "sk-test"})
+
+    state = resolver.set_options(
+        model="gpt-6.3-astra", reasoning_effort="high"
+    )
+
+    assert state.model == "gpt-6.3-astra"
+    assert state.reasoning_effort == "high"
+    assert state.supported_efforts == ("low", "medium", "high", "xhigh", "max")
+    saved = _loaded()
+    assert saved.provider.model == "gpt-6.3-astra"
+    assert saved.provider.reasoning_effort == "high"
+    assert isinstance(resolver.provider(), OpenAIResponsesProvider)
+
+
+def test_resolver_set_options_resets_model_and_validates() -> None:
+    settings = _settings("gpt-6.3-astra", effort="high")
+    save_settings(settings)
+    resolver = ProviderResolver(settings, {"OPENAI_API_KEY": "sk-test"})
+
+    assert resolver.set_options(model=None).model == "gpt-5.4-mini"
+
+    with pytest.raises(ProviderControlError, match="nothing to update"):
+        resolver.set_options()
+    with pytest.raises(ProviderControlError, match="non-empty string"):
+        resolver.set_options(model="   ")
+    with pytest.raises(ProviderControlError, match="does not accept"):
+        resolver.set_options(model="gpt-4o")
+
+    state = resolver.set_options(
+        model="gpt-6.3-astra", reasoning_effort="xhigh"
+    )
+    assert state.model == "gpt-6.3-astra"
+    assert state.reasoning_effort == "xhigh"
 
 
 def test_resolver_rejects_effort_for_model_without_support() -> None:

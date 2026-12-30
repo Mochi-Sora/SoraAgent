@@ -15,6 +15,7 @@ overwrite each other's history.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -22,6 +23,7 @@ import shutil
 import sqlite3
 import tempfile
 import time
+import uuid
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -166,6 +168,8 @@ class UnifiedSessionStore:
                 log.warning("conversation history entry ignored: %s", exc)
                 continue
             ts = str(item.get("ts") or "").strip() or fallback(index, total)
+            if not message.message_id:
+                message.message_id = _legacy_message_id(message)
             entries.append(SessionEntry(message=message, ts=ts))
         return entries
 
@@ -188,6 +192,9 @@ class UnifiedSessionStore:
         additions = _clean_messages(messages)
         if not self.enabled or not additions:
             return
+        for message in additions:
+            if not message.message_id:
+                message.message_id = new_message_id()
         stamp = _iso(self.clock())
         with self._locked():
             current = self.entries()
@@ -195,6 +202,37 @@ class UnifiedSessionStore:
             merged.extend((message, stamp) for message in additions)
             merged = merged[-self.max_messages :]
             self._write_entries(merged)
+
+    def edit_user_message(self, message_id: str, text: str) -> SessionEntry | None:
+        """Replace one stored user message and drop everything after it.
+
+        Returns the updated entry, or ``None`` when the id is unknown or does
+        not belong to a user message.
+        """
+
+        if not self.enabled:
+            return None
+        target_id = str(message_id or "").strip()
+        cleaned = str(text)
+        if not target_id or not cleaned.strip():
+            return None
+        with self._locked():
+            entries = self.entries()
+            for index, entry in enumerate(entries):
+                message = entry.message
+                if message.role != "user" or message.message_id != target_id:
+                    continue
+                edited = Message(
+                    role="user", content=cleaned, message_id=target_id
+                )
+                self._write_entries(
+                    [
+                        *((item.message, item.ts) for item in entries[:index]),
+                        (edited, entry.ts),
+                    ]
+                )
+                return SessionEntry(message=edited, ts=entry.ts)
+        return None
 
     def clear(self, _legacy_session_key: str | None = None) -> None:
         if not self.enabled:
@@ -254,6 +292,8 @@ class UnifiedSessionStore:
         for index, message in enumerate(messages):
             if message.role not in _ROLE_ALLOWED:
                 continue
+            if not message.message_id:
+                message.message_id = new_message_id()
             ts = ""
             if index < len(provided):
                 ts = str(provided[index] or "").strip()
@@ -272,6 +312,9 @@ class UnifiedSessionStore:
     def _write_entries(self, entries: Sequence[tuple[Message, str]]) -> None:
         if not entries:
             return
+        for message, _ts in entries:
+            if not message.message_id:
+                message.message_id = new_message_id()
         updated_at = entries[-1][1] or _iso(self.clock())
         record = {
             "version": HISTORY_VERSION,
@@ -555,6 +598,21 @@ def _archive_legacy_roots(
     return moved
 
 
+def new_message_id() -> str:
+    """Return a fresh stable identifier for a persisted message."""
+
+    return f"m-{uuid.uuid4().hex[:16]}"
+
+
+def _legacy_message_id(message: Message) -> str:
+    """Derive a deterministic id for history entries stored before ids existed."""
+
+    calls = ",".join(f"{call.id}:{call.name}" for call in message.tool_calls)
+    seed = f"{UNIFIED_SESSION_ID}\x00{message.role}\x00{message.content}\x00{calls}"
+    digest = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:16]
+    return f"m-{digest}"
+
+
 def _message_to_dict(message: Message, *, ts: str = "") -> dict[str, Any]:
     record: dict[str, Any] = {
         "role": message.role,
@@ -575,6 +633,8 @@ def _message_to_dict(message: Message, *, ts: str = "") -> dict[str, Any]:
     }
     # Opaque provider replay items (for example encrypted reasoning) are kept
     # for model continuity only; they are never rendered to users.
+    if message.message_id:
+        record["message_id"] = message.message_id
     if message.provider_items:
         record["provider_items"] = [
             dict(item) for item in message.provider_items if isinstance(item, dict)
@@ -613,6 +673,7 @@ def _message_from_dict(item: Any) -> Message:
             for entry in item.get("provider_items") or []
             if isinstance(entry, dict)
         ],
+        message_id=str(item.get("message_id") or ""),
     )
 
 
