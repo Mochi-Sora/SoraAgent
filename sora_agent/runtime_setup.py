@@ -109,6 +109,34 @@ def effective_model(settings: Settings) -> str:
     )
 
 
+def clean_reasoning_effort(value: Any) -> str | None:
+    """Normalize a reasoning effort value; ``None`` means model default."""
+    if value is None:
+        return None
+    folded = str(value).strip().lower()
+    if not folded or folded in {"default", "auto", "none", "off"}:
+        return None
+    return folded
+
+
+def effective_reasoning_effort(
+    settings: Settings,
+    *,
+    reasoning_effort: str | None = None,
+    kind: str | None = None,
+) -> str | None:
+    """Resolve the active effort override (explicit > env > config)."""
+    if reasoning_effort is not None:
+        return clean_reasoning_effort(reasoning_effort)
+    env_value = clean_reasoning_effort(os.getenv("SORA_REASONING_EFFORT", ""))
+    if env_value:
+        return env_value
+    resolved_kind = (kind or provider_kind(settings)).lower()
+    if resolved_kind != (settings.provider.kind or "").lower():
+        return None
+    return settings.provider.reasoning_effort
+
+
 def build_provider(
     settings: Settings,
     secrets: Mapping[str, str] | None = None,
@@ -165,14 +193,8 @@ def build_provider(
             env_timeout if env_timeout is not None else settings.limits.provider_timeout
         )
     )
-    resolved_effort = (
-        reasoning_effort
-        if reasoning_effort is not None
-        else (
-            os.getenv("SORA_REASONING_EFFORT", "").strip()
-            or (settings.provider.reasoning_effort if same_as_config else None)
-            or None
-        )
+    resolved_effort = effective_reasoning_effort(
+        settings, reasoning_effort=reasoning_effort, kind=resolved_kind
     )
 
     if resolved_kind in {"mock", "demo"}:

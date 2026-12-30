@@ -23,10 +23,12 @@ from ..eval import (
     trajectory_from_run,
     trajectory_metrics,
 )
-from ..providers import Message
+from ..provider_resolver import ProviderControlError
+from ..providers import Message, ProviderConfigError
 from ..runner import RunEvent, RunMetrics, RunResult
 from ..runtime import AgentRuntime, RunRequest, wrap_identity
 from ..session_context import use_session_key
+from ..settings import SettingsError
 from ..state import StateConfig, StateManager, state_session_id
 from ..state_provider import StatefulProvider
 from ..tool_search import FIND_TOOLS_NAME
@@ -207,9 +209,12 @@ class ChatHandler:
         specialist_runner: Any = None,
         state_enabled: bool = False,
         state_root: str | Any | None = None,
+        provider_resolver: Any = None,
     ) -> None:
         self.provider = provider
         self._base_provider = provider
+        self._provider_resolver = provider_resolver
+        self._clock = clock
         self.registry = registry or ToolRegistry()
         if self.registry.has(FIND_TOOLS_NAME):
             raise ValueError(
@@ -249,8 +254,7 @@ class ChatHandler:
         self.system_prompt = system_prompt
         if self.identity is not None:
             self._attach_identity(self.identity, memory)
-            self.provider = wrap_identity(self.identity, provider)
-        self.provider = wrap_clock(self.provider, clock)
+        self.provider = self._wrap_provider(provider)
         self.delegate = bool(delegate)
         self.specialist_runner = specialist_runner
         self.state_enabled = bool(state_enabled)
@@ -310,7 +314,31 @@ class ChatHandler:
                 self._state_manager_cache = manager
             return self._state_manager_cache
 
+    def _wrap_provider(self, provider: Any) -> Any:
+        wrapped = provider
+        if self.identity is not None:
+            wrapped = wrap_identity(self.identity, wrapped)
+        return wrap_clock(wrapped, self._clock)
+
+    def _refresh_provider(self) -> None:
+        """Swap in a rebuilt provider when the resolver sees a change."""
+        resolver = self._provider_resolver
+        if resolver is None:
+            return
+        try:
+            raw = resolver.provider()
+        except Exception as exc:  # noqa: BLE001 - keep the last good provider
+            log.warning("provider refresh failed: %s", exc)
+            return
+        if raw is self._base_provider:
+            return
+        with self._state_lock:
+            self._base_provider = raw
+            self.provider = self._wrap_provider(raw)
+            self._state_provider = None
+
     def _provider_for(self) -> Any:
+        self._refresh_provider()
         if not self.state_enabled:
             return self.provider
         with self._state_lock:
@@ -488,9 +516,61 @@ class ChatHandler:
             return "Conversation reset."
         if command == "/status":
             return self._status()
+        if command == "/reasoning":
+            return self._reasoning_command(text)
         if command == "/eval":
             return self.eval_report()
         return None
+
+    def _reasoning_command(self, text: str) -> str:
+        resolver = self._provider_resolver
+        if resolver is None:
+            return (
+                "Reasoning control is not available for this session "
+                "(the provider was supplied without a resolver)."
+            )
+        parts = text.split()
+        argument = parts[1].strip().lower() if len(parts) > 1 else ""
+        try:
+            if argument in {"", "status", "show"}:
+                state = resolver.state()
+                configured = state.reasoning_effort
+                origin = "configured" if configured else "model default"
+                choices = (
+                    ", ".join(state.supported_efforts)
+                    if state.supported_efforts
+                    else "none advertised"
+                )
+                lines = [
+                    f"Model: {state.model}",
+                    f"Reasoning effort: {state.effective_effort} ({origin})",
+                    f"Supported: {choices}",
+                ]
+                if configured:
+                    lines.append("Use /reasoning default to clear the override.")
+                else:
+                    lines.append(
+                        "Use /reasoning <level> to set it, e.g. /reasoning high."
+                    )
+                return "\n".join(lines)
+            if argument in {"default", "auto", "none", "off", "reset"}:
+                state = resolver.set_reasoning_effort(None)
+                self._refresh_provider()
+                default = state.default_effort or "the model default"
+                return f"Reasoning effort reset to {default}."
+            state = resolver.set_reasoning_effort(argument)
+            self._refresh_provider()
+            return (
+                f"Reasoning effort set to {state.reasoning_effort} "
+                f"for {state.model}."
+            )
+        except (
+            ProviderControlError,
+            ProviderConfigError,
+            SettingsError,
+            ImportError,
+        ) as exc:
+            return str(exc)
 
     def last_report(self):
         """Return the latest evaluation report, if any."""
@@ -518,6 +598,10 @@ class ChatHandler:
             if metrics.total_tokens
             else "token usage unavailable"
         )
+        if metrics.cached_tokens:
+            tokens += f" ({metrics.cached_tokens} cached)"
+        if metrics.reasoning_tokens:
+            tokens += f" ({metrics.reasoning_tokens} reasoning)"
         extras: list[str] = []
         if efficiency is not None:
             extras.append(
@@ -672,6 +756,7 @@ class ChatHandler:
     def _delegate_task(self, goal: str) -> str:
         if not str(goal or "").strip():
             return "error: delegation goal must not be empty"
+        self._refresh_provider()
         approval = self._child_approval()
         child_registry = ToolRegistry()
         for tool in self.registry.all():

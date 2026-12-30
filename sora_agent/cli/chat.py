@@ -18,12 +18,12 @@ from ..channels.types import (
 )
 from ..delegation import DelegationStore, SpecialistAgentRunner
 from ..persona import apply_persona, display_name
+from ..provider_resolver import ProviderResolver
 from ..runtime_setup import (
     approval_mode,
     build_calendar,
     build_identity,
     build_memory,
-    build_provider,
     build_registry,
     build_sessions,
     clock_enabled,
@@ -76,7 +76,8 @@ def build_handler(
     """Build a ChatHandler for local use.  Returns ``(handler, memory)``."""
     identity = build_identity(settings)
     memory = build_memory(settings, identity, secrets)
-    provider = build_provider(settings, secrets)
+    resolver = ProviderResolver(settings, secrets)
+    provider = resolver.provider()
     delegation_store = DelegationStore()
     registry = build_registry(
         settings, secrets=secrets, delegation_store=delegation_store
@@ -127,6 +128,7 @@ def build_handler(
         specialist_runner=specialist_runner,
         state_enabled=feature_enabled(settings, "state", "SORA_STATE"),
         state_root=state_root_path(settings),
+        provider_resolver=resolver,
     )
     return handler, memory
 
@@ -144,7 +146,7 @@ def interactive(settings: Settings, secrets: dict[str, str]) -> int:
         ),
     )
     ui.info(
-        "Commands: /reset, /status, /eval, /help, /exit. "
+        "Commands: /reset, /status, /eval, /reasoning, /help, /exit. "
         "Ctrl-D also exits."
     )
     session = UNIFIED_SESSION_KEY
@@ -233,6 +235,13 @@ def _print_help(settings: Settings) -> None:
             ("/reset", "Forget this conversation"),
             ("/status", "Last run metrics"),
             ("/eval", "Quality report"),
+            (
+                "/reasoning",
+                (
+                    "Show or set reasoning effort "
+                    "(low|medium|high|xhigh|max|default)"
+                ),
+            ),
             ("/exit", "Leave the chat"),
             (
                 "Agent",

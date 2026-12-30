@@ -22,6 +22,7 @@ from ..approval import AutoApprovalGate
 from ..channel_kinds import normalize_channel_kind
 from ..delegation import SpecialistAgentRunner
 from ..persona import apply_persona, display_name
+from ..provider_resolver import ProviderResolver
 from ..providers import ProviderConfigError
 from ..runner import RunEvent
 from ..runtime_setup import (
@@ -30,7 +31,6 @@ from ..runtime_setup import (
     build_file_understander,
     build_identity,
     build_memory,
-    build_provider,
     build_registry,
     build_sessions,
     clock_enabled,
@@ -144,14 +144,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         calendar = False
 
     try:
-        provider = build_provider(
+        resolver = ProviderResolver(
             settings,
             secrets,
-            kind=args.provider,
-            model=args.model,
-            temperature=args.temperature,
-            timeout=args.provider_timeout,
+            overrides={
+                "kind": args.provider,
+                "model": args.model,
+                "temperature": args.temperature,
+                "timeout": args.provider_timeout,
+            },
         )
+        provider = resolver.provider()
     except (ValueError, ImportError, ProviderConfigError) as exc:
         print(f"sora-gateway: {exc}", file=sys.stderr)
         return 2
@@ -197,6 +200,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 settings=settings,
                 secrets=secrets,
                 provider=provider,
+                provider_resolver=resolver,
                 registry=build_registry(settings, secrets=secrets),
                 memory=memory,
                 identity=identity,
@@ -262,6 +266,7 @@ async def _serve(
     settings: Any,
     secrets: dict[str, str],
     provider,
+    provider_resolver: Any = None,
     registry,
     memory,
     identity,
@@ -341,6 +346,7 @@ async def _serve(
         specialist_runner=specialist_runner,
         state_enabled=state_enabled,
         state_root=state_root,
+        provider_resolver=provider_resolver,
     )
     channel = channel_cls(config, bus)
     manager = ChannelManager(
