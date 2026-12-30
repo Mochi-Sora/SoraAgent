@@ -9,6 +9,83 @@ installable tags.
 Unreleased work is listed under `[Unreleased]` and renamed to the release
 version (with its date) when the tag is cut.
 
+## [0.6.0] - 2026-12-30
+
+### Fixed
+
+- **Responses prompt caching:** `responses_payload()` hoisted every system
+  message into `instructions`, including the trailing `## CURRENT TIME` message,
+  which reordered messages and invalidated the cached prompt prefix on every
+  turn and step. Only leading system messages stay in `instructions`; later
+  system messages are sent inline as `developer` items at their original
+  position, so the static prefix is byte-identical across turns.
+- **Codex OAuth cache misses:** Codex and Responses requests now send
+  `prompt_cache_key` derived from the unified session, stable `session-id` /
+  `thread-id` headers, and `include: ["reasoning.encrypted_content"]`, and
+  replay encrypted reasoning items on the next turn. This stops the usage
+  meter from charging full prompt tokens every turn.
+- **Reasoning replay:** identity and state provider wrappers preserve
+  `provider_items`, and the final turn's reasoning items are persisted on the
+  assistant message in the unified session history (never exposed to clients).
+- **Usage accounting:** `TokenUsage` gains `cached_tokens` and
+  `reasoning_tokens`, parsed from Responses and Chat usage details and shown in
+  `/status`, run metrics, and `sora doctor`.
+- **Context budget:** `ChatHandler` now counts identity, state, and clock
+  prompt text when trimming history and attachments, so a large `USER.md` /
+  `SOUL.md` or state document can no longer overflow the context window.
+- **Calendar / memory / tools audit:** the 0.6.0 review confirmed window and
+  due-time parsing, memory catch-up math, and turn/session lock lifecycle were
+  sound; regression coverage was added where behavior was delicate.
+
+### Added
+
+- **`Scheduled` check-in (hidden):** every interval (default 3 hours) SoraAgent
+  privately asks itself *"Are there anything you should ask or tell or remind
+  the user about?"* with a read-only tool allowlist (`calendar_list`,
+  `memory_recall` by default) and stays silent on `NO`. On a clear `YES` it
+  composes one message; only that delivered message is appended to the unified
+  session (visible in SoraDesk on the next `chat.history` load) and recorded
+  once to daily memory. Hidden prompts, answers, tool output, and drafts never
+  reach history, memory, event streams, or logs.
+  - Config: `features.scheduled` (`enabled`, `interval_hours`, `tools`);
+    `sora setup` asks about it (Recommended Setup offers it on).
+  - Env: `SORA_SCHEDULED`, `SORA_SCHEDULED_INTERVAL_HOURS`.
+  - CLI: `sora scheduled status` and `sora scheduled run-now [--dry-run]`;
+    `sora doctor` shows interval, next run, and last outcome.
+  - State: `~/.sora_agent/scheduled/state.json` (atomic, cross-process tick
+    lock, one catch-up run after downtime, recent-notification dedupe).
+  - Hosts: the gateway daemon thread and the SoraDesk bridge start the
+    scheduler; gateway deliveries go to the last active chat.
+- **Live reasoning effort:** `provider.reasoning_effort`
+  (`low|medium|high|xhigh|max`) with `SORA_REASONING_EFFORT`, model-catalog
+  reasoning metadata (per-model choices and defaults), and a new `/reasoning`
+  chat command in terminal chat and every connected channel:
+  `/reasoning` shows the current model/effort/choices,
+  `/reasoning <level>` persists and applies a new effort, and
+  `/reasoning default` clears the override. `sora doctor` shows configured vs
+  model-default effort.
+- **Live provider resolver:** `ProviderResolver` watches `config.json` and
+  `secrets.env` and rebuilds the provider (and its wrapped identity/state/
+  clock layers) when they change, so edits from `/reasoning` or the SoraDesk
+  selector apply to running CLI, gateway, and bridge handlers without a restart.
+- **Stable message ids:** unified session history entries now carry a
+  persisted `message_id` (`m-...`; deterministic ids for legacy entries),
+  returned by `chat.history` and used for message editing.
+
+### Changed
+
+- **Protocol 2.3.0 (additive):** adds `chat.options`, `chat.options.set`,
+  `chat.edit`, the `chat.options.updated` / `chat.message.edited` events, and
+  the `chat.options` / `chat.edit` capabilities, plus stable message ids in
+  history. Frame version remains `2`.
+- **Performance:** OpenAI Chat/Responses and Codex providers cache their HTTP
+  clients across turns; the unified session store skips reparsing
+  `history.json` until its mtime or size changes; chat context budgeting moved
+  to `channels/context_budget.py`. `dev/microbench.py` reports CLI import time,
+  a mock turn, session load/append, and payload build timings.
+- **SoraDesk bridge pin:** the bundled/installer bridge version is now
+  `0.3.7` (matching SoraDesk v0.3.7 and protocol 2.3.0).
+
 ## [0.5.13] - 2026-12-28
 
 ### Fixed
