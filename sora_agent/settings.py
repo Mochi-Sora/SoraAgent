@@ -429,6 +429,47 @@ class DelegationSettings:
 
 
 @dataclass
+class ScheduledSettings:
+    """Hidden periodic check-in that may write one message into the chat."""
+
+    enabled: bool = False
+    interval_hours: float = 3.0
+    tools: tuple[str, ...] = ("calendar_list", "memory_recall")
+
+    def __post_init__(self) -> None:
+        self.enabled = _as_bool(self.enabled, False)
+        self.interval_hours = _as_float(
+            self.interval_hours, 3.0, minimum=1.0, maximum=24.0 * 7
+        )
+        cleaned: list[str] = []
+        for item in self.tools:
+            name = str(item).strip()
+            if name and name not in cleaned:
+                cleaned.append(name)
+        self.tools = tuple(cleaned)
+
+    @classmethod
+    def from_dict(cls, data: Any) -> ScheduledSettings:
+        raw = _mapping(data, "features.scheduled")
+        base = cls()
+        tools = raw.get("tools")
+        return cls(
+            enabled=_as_bool(raw.get("enabled"), base.enabled),
+            interval_hours=_as_float(
+                raw.get("interval_hours"),
+                base.interval_hours,
+                minimum=1.0,
+                maximum=24.0 * 7,
+            ),
+            tools=(
+                _as_str_tuple(tools)
+                if tools is not None
+                else base.tools
+            ),
+        )
+
+
+@dataclass
 class FeatureSettings:
     memory: MemorySettings = field(default_factory=MemorySettings)
     files: FileSettings = field(default_factory=FileSettings)
@@ -443,6 +484,7 @@ class FeatureSettings:
     quality: bool = True
     web_search: WebSearchSettings = field(default_factory=WebSearchSettings)
     delegation: DelegationSettings = field(default_factory=DelegationSettings)
+    scheduled: ScheduledSettings = field(default_factory=ScheduledSettings)
 
     def __post_init__(self) -> None:
         approval = str(self.approval or "ask").strip().lower()
@@ -468,6 +510,7 @@ class FeatureSettings:
             quality=_as_bool(raw.get("quality"), base.quality),
             web_search=WebSearchSettings.from_dict(raw.get("web_search")),
             delegation=DelegationSettings.from_dict(raw.get("delegation")),
+            scheduled=ScheduledSettings.from_dict(raw.get("scheduled")),
         )
 
 

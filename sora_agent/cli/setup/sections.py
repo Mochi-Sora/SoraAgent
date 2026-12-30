@@ -347,6 +347,45 @@ def _configure_clock_calendar(settings: Settings) -> None:
         settings.paths.calendar_db = db.strip() or None
 
 
+def _configure_scheduled(
+    settings: Settings, *, default: bool | None = None
+) -> None:
+    ui.section(
+        "Scheduled check-ins",
+        "Every few hours Sora quietly asks itself whether there is anything to "
+        "ask, tell, or remind you about. It may only read the calendar and "
+        "memory; hidden prompts never enter conversation history or memory. "
+        "Only a message it decides to send is added to the conversation, so "
+        "it uses a small amount of model usage each time it runs.",
+    )
+    current = settings.features.scheduled
+    enabled = prompts.confirm(
+        "Enable quiet scheduled check-ins?",
+        default=current.enabled if default is None else default,
+    )
+    current.enabled = enabled
+    if not enabled:
+        return
+    hours = prompts.text(
+        "Hours between check-ins (minimum 1)",
+        f"{current.interval_hours:g}",
+        validate=lambda value: _scheduled_hours_error(value),
+    )
+    current.interval_hours = max(1.0, float(hours))
+
+
+def _scheduled_hours_error(value: str) -> bool | str:
+    try:
+        number = float(value)
+    except ValueError:
+        return "enter a number of hours"
+    if number < 1:
+        return "must be at least 1"
+    if number > 24 * 7:
+        return "must be at most 168"
+    return True
+
+
 def _configure_sessions(settings: Settings) -> None:
     ui.section(
         "Conversation history",

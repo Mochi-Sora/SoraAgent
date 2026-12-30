@@ -27,6 +27,7 @@ from sora_agent.settings import (
     MemorySettings,
     PersonalitySettings,
     ProviderSettings,
+    ScheduledSettings,
     Settings,
     SettingsError,
     advanced_settings,
@@ -265,6 +266,32 @@ def test_reasoning_effort_setting_round_trips_and_validates():
     loaded = Settings.from_dict({"provider": {"reasoning_effort": "xhigh"}})
     assert loaded.provider.reasoning_effort == "xhigh"
     assert loaded.to_dict()["provider"]["reasoning_effort"] == "xhigh"
+
+
+def test_scheduled_settings_defaults_and_validation():
+    defaults = ScheduledSettings()
+    assert defaults.enabled is False
+    assert defaults.interval_hours == 3.0
+    assert defaults.tools == ("calendar_list", "memory_recall")
+
+    loaded = Settings.from_dict(
+        {
+            "features": {
+                "scheduled": {
+                    "enabled": True,
+                    "interval_hours": 2,
+                    "tools": ["calendar_list", "calendar_list"],
+                }
+            }
+        }
+    )
+    assert loaded.features.scheduled.enabled is True
+    assert loaded.features.scheduled.interval_hours == 2.0
+    assert loaded.features.scheduled.tools == ("calendar_list",)
+    assert Settings.from_dict({}).features.scheduled.enabled is False
+
+    with pytest.raises(SettingsError):
+        ScheduledSettings(interval_hours=0.5)
 
 
 def test_model_catalog_reasoning_effort_metadata():

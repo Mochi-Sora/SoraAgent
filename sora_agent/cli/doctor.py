@@ -27,6 +27,8 @@ from ..runtime_setup import (
     provider_label,
     quality_enabled,
     resolve_web_search,
+    scheduled_enabled,
+    scheduled_interval_hours,
     state_root_path,
     streaming_enabled,
 )
@@ -250,6 +252,15 @@ def run_doctor(settings: Settings | None, secrets: dict[str, str]) -> int:
             ("Streaming", "On" if streaming_enabled(settings) else "Off"),
             ("Approval", approval_mode(settings)),
             ("Quality", "On" if quality_enabled(settings) else "Off"),
+            (
+                "Scheduled",
+                (
+                    f"On (every {scheduled_interval_hours(settings):g}h, "
+                    f"{len(settings.features.scheduled.tools)} tools)"
+                    if scheduled_enabled(settings)
+                    else "Off"
+                ),
+            ),
         ],
     )
     _tools_table(settings, secrets)
@@ -417,6 +428,10 @@ def _warnings(
             and not secrets.get(info.key_env, "").strip()
         ):
             problems.append(f"{info.key_env} is not configured.")
+    if scheduled_enabled(settings) and kind in {"mock", "demo"}:
+        problems.append(
+            "Scheduled check-in is enabled but the provider is the offline mock."
+        )
     channel_kind = str(settings.channel.kind or "telegram").strip().lower()
     if channel_kind == "telegram":
         if (

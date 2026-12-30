@@ -82,6 +82,14 @@ def _show_recommended_settings(
             ("Clock", "On"),
             ("Calendar", "On"),
             ("Conversation history", "On"),
+            (
+                "Scheduled check-ins",
+                (
+                    f"On (every {settings.features.scheduled.interval_hours:g}h)"
+                    if settings.features.scheduled.enabled
+                    else "Off"
+                ),
+            ),
             ("Streaming", "On"),
             ("Approvals", "Ask before consequential tools"),
             ("Quality gate", "On"),
@@ -183,6 +191,14 @@ def _show_advanced_settings(
             ("Clock", "On" if settings.features.clock else "Off"),
             ("Calendar", "On" if settings.features.calendar else "Off"),
             ("Conversation history", "On" if settings.features.sessions else "In-memory only"),
+            (
+                "Scheduled check-ins",
+                (
+                    f"On (every {settings.features.scheduled.interval_hours:g}h)"
+                    if settings.features.scheduled.enabled
+                    else "Off"
+                ),
+            ),
             ("Streaming", "On" if settings.features.streaming else "Off"),
             (
                 "Approval",

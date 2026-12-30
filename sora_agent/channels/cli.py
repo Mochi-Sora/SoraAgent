@@ -32,15 +32,18 @@ from ..runtime_setup import (
     build_identity,
     build_memory,
     build_registry,
+    build_scheduled_runner,
     build_sessions,
     clock_enabled,
     context_window,
     feature_enabled,
     load_runtime,
     quality_enabled,
+    scheduled_enabled,
     state_root_path,
     streaming_enabled,
 )
+from ..scheduled import ScheduledScheduler
 from ..settings import SettingsError
 from .approval import ApprovalBroker
 from .bus import MessageBus
@@ -49,6 +52,8 @@ from .manager import ChannelManager
 from .registry import discover_plugins, load_plugin
 from .telegram.config import from_settings as telegram_config_from_settings
 from .types import OutboundMessage
+
+log = logging.getLogger(__name__)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -318,6 +323,31 @@ async def _serve(
         except RuntimeError:
             pass  # the loop is already gone
 
+    last_inbound: dict[str, Any] = {}
+
+    def deliver_scheduled(message: str) -> None:
+        inbound = last_inbound.get("inbound")
+        if inbound is None:
+            return
+        reply_to = inbound.metadata.get("message_id")
+        outbound = OutboundMessage(
+            channel=inbound.channel,
+            chat_id=inbound.chat_id,
+            content=message,
+            reply_to=None if reply_to is None else str(reply_to),
+            metadata=dict(inbound.metadata),
+        )
+        try:
+            asyncio.run_coroutine_threadsafe(
+                bus.publish_outbound(outbound), loop
+            )
+        except RuntimeError:
+            log.debug("scheduled delivery skipped: event loop closed")
+
+    def handle_inbound(inbound: Any) -> Any:
+        last_inbound["inbound"] = inbound
+        return handler.handle(inbound)
+
     handler = ChatHandler(
         provider,
         registry,
@@ -352,11 +382,27 @@ async def _serve(
     manager = ChannelManager(
         [channel],
         bus,
-        handler.handle,
+        handle_inbound,
         approvals=broker,
         commands=handler.handle_command,
         on_shutdown=handler.cancel_all,
     )
+    scheduled_scheduler = None
+    if scheduled_enabled(settings):
+        try:
+            scheduled_runner = build_scheduled_runner(
+                settings,
+                provider_resolver=provider_resolver,
+                memory=memory,
+                sessions=sessions,
+                deliver=deliver_scheduled,
+            )
+            scheduled_scheduler = ScheduledScheduler(scheduled_runner)
+        except Exception as exc:  # noqa: BLE001 - scheduled is optional
+            print(
+                f"{gateway_label}: scheduled check-in disabled: {exc}",
+                file=sys.stderr,
+            )
     for sig in (signal.SIGINT, signal.SIGTERM):
         with contextlib.suppress(NotImplementedError, RuntimeError, AttributeError):
             loop.add_signal_handler(sig, manager.request_stop)
@@ -365,9 +411,13 @@ async def _serve(
         f"(allow_from={'*' if '*' in config.allow_from else len(config.allow_from)})",
         file=sys.stderr,
     )
+    if scheduled_scheduler is not None:
+        scheduled_scheduler.start()
     try:
         await manager.serve()
     finally:
+        if scheduled_scheduler is not None:
+            scheduled_scheduler.close()
         if memory is not None:
             with contextlib.suppress(Exception):
                 memory.close()

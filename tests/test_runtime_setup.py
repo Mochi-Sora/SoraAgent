@@ -16,6 +16,7 @@ from sora_agent.runtime_setup import (
     build_memory,
     build_provider,
     build_registry,
+    build_scheduled_runner,
     build_sessions,
     clock_enabled,
     context_window,
@@ -26,6 +27,8 @@ from sora_agent.runtime_setup import (
     provider_kind,
     quality_enabled,
     resolve_api_key,
+    scheduled_enabled,
+    scheduled_interval_hours,
 )
 from sora_agent.settings import (
     MemorySettings,
@@ -330,6 +333,29 @@ def test_build_provider_supports_mock_and_custom(monkeypatch):
     custom.provider.base_url = None
     with pytest.raises(ProviderConfigError, match="base_url"):
         build_provider(custom, api_key="key")
+
+
+def test_scheduled_settings_helpers_and_runner(monkeypatch):
+    settings = recommended_settings()
+    monkeypatch.delenv("SORA_SCHEDULED", raising=False)
+    monkeypatch.delenv("SORA_SCHEDULED_INTERVAL_HOURS", raising=False)
+
+    assert scheduled_enabled(settings) is False
+    settings.features.scheduled.enabled = True
+    settings.features.scheduled.interval_hours = 2
+    assert scheduled_enabled(settings) is True
+    assert scheduled_interval_hours(settings) == 2.0
+
+    monkeypatch.setenv("SORA_SCHEDULED_INTERVAL_HOURS", "0.25")
+    assert scheduled_interval_hours(settings) == 1.0
+    monkeypatch.setenv("SORA_SCHEDULED", "0")
+    assert scheduled_enabled(settings) is False
+
+    runner = build_scheduled_runner(settings, provider=MockProvider())
+    assert runner.interval_hours == 1.0
+    # Recommended settings enable the calendar, so calendar_list is allowed;
+    # no memory hook was passed, so memory_recall is simply absent.
+    assert [tool.name for tool in runner.registry.all()] == ["calendar_list"]
 
 
 def test_resolve_api_key_uses_environment_before_secrets(monkeypatch):

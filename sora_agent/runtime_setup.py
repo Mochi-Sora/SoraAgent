@@ -7,6 +7,7 @@ and import optional subsystems lazily.
 
 from __future__ import annotations
 
+import logging
 import os
 from collections.abc import Callable, Mapping
 from dataclasses import replace
@@ -641,3 +642,65 @@ def memory_enabled(settings: Settings) -> bool:
     if override is not None:
         return override
     return bool(settings.features.memory.enabled)
+
+
+log = logging.getLogger(__name__)
+
+
+def scheduled_enabled(settings: Settings) -> bool:
+    override = env_flag("SORA_SCHEDULED")
+    if override is not None:
+        return override
+    return bool(settings.features.scheduled.enabled)
+
+
+def scheduled_interval_hours(settings: Settings) -> float:
+    override = env_float("SORA_SCHEDULED_INTERVAL_HOURS")
+    value = (
+        override
+        if override is not None
+        else settings.features.scheduled.interval_hours
+    )
+    return max(1.0, float(value))
+
+
+def build_scheduled_runner(
+    settings: Settings,
+    provider: Any = None,
+    *,
+    provider_resolver: Any = None,
+    memory: Any = None,
+    sessions: Any = None,
+    deliver: Callable[[str], None] | None = None,
+    state_root: str | Path | None = None,
+) -> Any:
+    """Build the hidden Scheduled check-in runner from settings."""
+    from .calendar import register_calendar_tools
+    from .scheduled import ScheduledRunner, ScheduledStateStore
+    from .tools import ToolRegistry
+
+    registry = ToolRegistry()
+    calendar = build_calendar(settings)
+    if calendar:
+        try:
+            register_calendar_tools(registry, calendar)
+        except Exception as exc:  # noqa: BLE001 - calendar is optional
+            log.warning("scheduled calendar tools unavailable: %s", exc)
+    if memory is not None:
+        try:
+            registry.add(memory.tool())
+        except Exception as exc:  # noqa: BLE001 - memory is optional
+            log.warning("scheduled memory tool unavailable: %s", exc)
+    return ScheduledRunner(
+        provider,
+        registry,
+        provider_resolver=provider_resolver,
+        sessions=sessions,
+        memory=memory,
+        config=settings.features.scheduled,
+        interval_hours=scheduled_interval_hours(settings),
+        state_store=ScheduledStateStore(state_root),
+        deliver=deliver,
+        provider_retries=settings.limits.provider_retries,
+        tool_timeout=settings.limits.tool_timeout,
+    )

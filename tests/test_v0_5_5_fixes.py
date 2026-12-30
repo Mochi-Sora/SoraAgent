@@ -123,6 +123,7 @@ def test_advanced_flow_includes_tools_step(monkeypatch):
         "_configure_identity",
         "_configure_clock_calendar",
         "_configure_sessions",
+        "_configure_scheduled",
         "_configure_limits",
         "_configure_streaming",
         "_configure_approval",
@@ -142,6 +143,7 @@ def test_advanced_flow_includes_tools_step(monkeypatch):
     setup_cli._advanced_flow(advanced_settings(), {})
 
     assert "_configure_tools" in called
+    assert "_configure_scheduled" in called
 
 
 def test_setup_memory_prompts_use_upper_bounds(monkeypatch):

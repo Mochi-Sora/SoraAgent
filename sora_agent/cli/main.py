@@ -28,6 +28,7 @@ from . import daemon as gateway_daemon
 from . import delegate as delegate_module
 from . import doctor as doctor_module
 from . import prompts, ui
+from . import scheduled as scheduled_module
 from . import update as update_module
 from .chat import interactive, run_once
 from .setup import run_wizard
@@ -40,6 +41,7 @@ app = typer.Typer(
     help="SoraAgent: setup, terminal chat, gateway, and configuration.",
 )
 app.add_typer(delegate_module.app, name="delegate")
+app.add_typer(scheduled_module.app, name="scheduled")
 
 
 @app.callback()

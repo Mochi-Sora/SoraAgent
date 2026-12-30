@@ -10,6 +10,7 @@ import threading
 import time
 from collections.abc import Callable
 from datetime import datetime
+from types import SimpleNamespace
 from typing import Any, Literal
 
 from .backup import BackupManager
@@ -163,6 +164,30 @@ class MemoryHook:
             self._redact_memory(final, source="assistant"),
             state,
         )
+
+    def remember_delivered(
+        self,
+        text: str,
+        *,
+        session_id: str | None = None,
+        user_id: str | None = None,
+    ) -> None:
+        """Record one assistant message delivered outside a normal run.
+
+        Used by the hidden Scheduled check-in: only the message the user
+        actually sees reaches daily memory. Hidden prompts, tool results, and
+        YES/NO decisions never do.
+        """
+        if not self.config.enabled:
+            return
+        content = self._redact_memory(str(text or ""), source="assistant")
+        if not content.strip():
+            return
+        state = SimpleNamespace(
+            session_id=session_id or self.daily.session_id,
+            user_id=user_id or self.config.user_id,
+        )
+        self._append_daily("assistant", content, state)
 
     def _append_daily(self, role: str, content: str, state: Any) -> None:
         if not content.strip():

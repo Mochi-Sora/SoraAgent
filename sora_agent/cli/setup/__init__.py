@@ -96,6 +96,7 @@ from .sections import _configure_identity as _configure_identity
 from .sections import _configure_limits as _configure_limits
 from .sections import _configure_memory as _configure_memory
 from .sections import _configure_quality as _configure_quality
+from .sections import _configure_scheduled as _configure_scheduled
 from .sections import _configure_sessions as _configure_sessions
 from .sections import _configure_streaming as _configure_streaming
 from .sections import _configure_tools as _configure_tools
@@ -208,6 +209,7 @@ def _recommended_flow(settings: Settings, secrets: dict[str, str]) -> None:
     _configure_channel(settings, secrets, advanced=False)
     _configure_provider(settings, secrets, advanced=False)
     _configure_agent(settings, minimal=True)
+    _configure_scheduled(settings, default=True)
     _configure_desktop_bridge()
     _recommended_review(settings, secrets)
     _finish(settings, secrets, start_bridge=False)
@@ -228,6 +230,7 @@ def _recommended_review(
                 ("[N] Edit agent name, icon, temperature, or personality", "agent"),
                 ("[T] Edit channel", "channel"),
                 ("[M] Edit main model", "model"),
+                ("[S] Edit scheduled check-ins", "scheduled"),
                 ("[D] Set up the SoraDesk bridge", "desktop"),
                 ("[X] Cancel", "cancel"),
             ],
@@ -243,6 +246,8 @@ def _recommended_review(
             _configure_channel(settings, secrets, advanced=False)
         elif choice == "model":
             _configure_provider(settings, secrets, advanced=False)
+        elif choice == "scheduled":
+            _configure_scheduled(settings)
         elif choice == "desktop":
             _configure_desktop_bridge()
 
@@ -265,6 +270,7 @@ def _advanced_flow(settings: Settings, secrets: dict[str, str]) -> None:
     _configure_identity(settings)
     _configure_clock_calendar(settings)
     _configure_sessions(settings)
+    _configure_scheduled(settings)
     _configure_limits(settings)
     _configure_streaming(settings)
     _configure_approval(settings)
@@ -345,6 +351,7 @@ def _advanced_review(settings: Settings, secrets: dict[str, str]) -> None:
                 ("Identity", "identity"),
                 ("Clock and calendar", "clock"),
                 ("Conversation history", "sessions"),
+                ("Scheduled check-ins", "scheduled"),
                 ("Limits", "limits"),
                 ("Streaming", "streaming"),
                 ("Approval", "approval"),
@@ -373,6 +380,7 @@ def _advanced_review(settings: Settings, secrets: dict[str, str]) -> None:
             "identity": lambda: _configure_identity(settings),
             "clock": lambda: _configure_clock_calendar(settings),
             "sessions": lambda: _configure_sessions(settings),
+            "scheduled": lambda: _configure_scheduled(settings),
             "limits": lambda: _configure_limits(settings),
             "streaming": lambda: _configure_streaming(settings),
             "approval": lambda: _configure_approval(settings),
