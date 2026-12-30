@@ -10,10 +10,17 @@ from pathlib import Path
 from ..agent import SYSTEM_PROMPT, prompt_sections, static_prompt
 from ..delegation import DelegationStore
 from ..documents import default_registry
-from ..model_catalog import format_tokens, provider_info
+from ..model_catalog import (
+    canonical_kind,
+    default_reasoning_effort_for,
+    format_tokens,
+    provider_info,
+    reasoning_efforts_for,
+)
 from ..runtime_setup import (
     approval_mode,
     build_registry,
+    effective_reasoning_effort,
     feature_enabled,
     files_enabled,
     provider_kind,
@@ -54,6 +61,22 @@ _CHANNEL_CREDENTIAL_KEYS: dict[str, tuple[str, ...]] = {
         "SORA_IMESSAGE_WEBHOOK_SECRET",
     ),
 }
+
+
+def _reasoning_status(settings: Settings, kind: str, model: str) -> str:
+    catalog_kind = canonical_kind(kind)
+    effort = effective_reasoning_effort(settings, kind=kind)
+    default = default_reasoning_effort_for(catalog_kind, model)
+    supported = reasoning_efforts_for(catalog_kind, model)
+    if effort:
+        label = f"{effort} (configured)"
+    elif default:
+        label = f"{default} (model default)"
+    else:
+        label = "model default"
+    if supported:
+        label += f" · supported: {', '.join(supported)}"
+    return label
 
 
 def _oauth_status(kind: str) -> str:
@@ -111,6 +134,10 @@ def run_doctor(settings: Settings | None, secrets: dict[str, str]) -> int:
             format_tokens(settings.provider.context_window),
         ),
         ("Base URL", settings.provider.base_url or "(provider default)"),
+        (
+            "Reasoning effort",
+            _reasoning_status(settings, kind, settings.provider.model),
+        ),
     ]
     if info is not None and info.oauth:
         model_rows.append(("Sign-in", _oauth_status(info.id)))
