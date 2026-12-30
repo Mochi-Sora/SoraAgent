@@ -1,5 +1,5 @@
 {
-  "include": ["sora_agent", "tests", "bench"],
+  "include": ["sora_agent", "tests", "bench", "dev"],
   "extraPaths": ["."],
   "venvPath": ".",
   "venv": ".venv",

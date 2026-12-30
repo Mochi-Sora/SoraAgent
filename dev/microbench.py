@@ -23,6 +23,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+# The microbench runs against the repo checkout (`.venv/bin/python
+# dev/microbench.py`), so these imports are resolved at runtime. Some editors
+# analyze `dev/` outside the project's configured extra paths.
+
 
 def time_call(fn, iterations: int) -> float:
     started = time.perf_counter()
@@ -48,9 +52,19 @@ def bench_cli_import() -> float:
 
 
 def bench_mock_turn() -> float:
-    from sora_agent.providers import Message, MockProvider
-    from sora_agent.runner import Runner, RunSpec
-    from sora_agent.tools import Tool, ToolExecutor, ToolRegistry
+    from sora_agent.providers import (  # pyright: ignore[reportMissingImports]
+        Message,
+        MockProvider,
+    )
+    from sora_agent.runner import (  # pyright: ignore[reportMissingImports]
+        Runner,
+        RunSpec,
+    )
+    from sora_agent.tools import (  # pyright: ignore[reportMissingImports]
+        Tool,
+        ToolExecutor,
+        ToolRegistry,
+    )
 
     registry = ToolRegistry()
     registry.add(Tool(lambda: "ok", "ping", "Ping."))
@@ -66,8 +80,10 @@ def bench_mock_turn() -> float:
 
 
 def bench_sessions() -> tuple[float, float]:
-    from sora_agent.channels.sessions import UnifiedSessionStore
-    from sora_agent.providers import Message
+    from sora_agent.channels.sessions import (  # pyright: ignore[reportMissingImports]
+        UnifiedSessionStore,
+    )
+    from sora_agent.providers import Message  # pyright: ignore[reportMissingImports]
 
     with tempfile.TemporaryDirectory() as tmp:
         store = UnifiedSessionStore(Path(tmp), max_messages=500)
@@ -87,8 +103,10 @@ def bench_sessions() -> tuple[float, float]:
 
 
 def bench_responses_payload() -> float:
-    from sora_agent.providers import Message
-    from sora_agent.providers_responses import responses_payload
+    from sora_agent.providers import Message  # pyright: ignore[reportMissingImports]
+    from sora_agent.providers_responses import (  # pyright: ignore[reportMissingImports]
+        responses_payload,
+    )
 
     messages = [Message("system", "S" * 4000)]
     for index in range(40):
