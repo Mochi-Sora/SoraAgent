@@ -520,6 +520,7 @@ def test_identity_wrapper_preserves_native_tool_calls(
     tmp_path: Path,
 ) -> None:
     store = IdentityStore(IdentityConfig(root=tmp_path / "identity"))
+    reasoning = {"type": "reasoning", "id": "rs_1", "encrypted_content": "x"}
 
     class Provider:
         def complete_turn(self, messages, tools) -> ModelTurn:
@@ -532,6 +533,13 @@ def test_identity_wrapper_preserves_native_tool_calls(
                         arguments={"order_id": "PO-1"},
                     )
                 ],
+                usage=TokenUsage(
+                    prompt_tokens=10,
+                    completion_tokens=5,
+                    total_tokens=15,
+                    cached_tokens=4,
+                ),
+                provider_items=[reasoning],
             )
 
         def complete(self, messages, tools) -> str:
@@ -544,6 +552,8 @@ def test_identity_wrapper_preserves_native_tool_calls(
     assert turn.text == "Noted."
     assert len(turn.tool_calls) == 1
     assert turn.tool_calls[0].name == "lookup_order"
+    assert turn.provider_items == [reasoning]
+    assert turn.usage is not None and turn.usage.cached_tokens == 4
     assert store.load("user").content == "- Name: Jaden\n"
 
 
@@ -551,6 +561,7 @@ def test_state_wrapper_preserves_native_tool_calls(
     tmp_path: Path,
 ) -> None:
     manager = StateManager("s", StateConfig(root=tmp_path / "state"))
+    reasoning = {"type": "reasoning", "id": "rs_2", "encrypted_content": "y"}
 
     class Provider:
         def complete_turn(self, messages, tools) -> ModelTurn:
@@ -563,6 +574,7 @@ def test_state_wrapper_preserves_native_tool_calls(
                         arguments={"order_id": "PO-1"},
                     )
                 ],
+                provider_items=[reasoning],
             )
 
         def complete(self, messages, tools) -> str:
@@ -575,6 +587,7 @@ def test_state_wrapper_preserves_native_tool_calls(
     assert turn.text == "Looking it up."
     assert len(turn.tool_calls) == 1
     assert turn.tool_calls[0].name == "lookup_order"
+    assert turn.provider_items == [reasoning]
     assert manager.path.exists()
 
 

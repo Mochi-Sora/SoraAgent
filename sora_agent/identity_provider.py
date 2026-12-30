@@ -68,6 +68,7 @@ class IdentityProvider:
             text=text,
             tool_calls=list(turn.tool_calls),
             usage=turn.usage,
+            provider_items=list(turn.provider_items),
         )
 
     def complete(self, messages: Sequence[Any], tools: Sequence[Any]) -> str:
@@ -106,6 +107,7 @@ class IdentityProvider:
             text=text,
             tool_calls=list(turn.tool_calls),
             usage=turn.usage,
+            provider_items=list(turn.provider_items),
         )
 
     def _augment(self, messages: Sequence[Any]) -> list[Any]:

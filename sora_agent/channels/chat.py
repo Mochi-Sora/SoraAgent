@@ -14,7 +14,7 @@ from typing import Any
 from ..agent import static_prompt
 from ..approval import ApprovalGate
 from ..calendar import register_calendar_tools, resolve_calendar
-from ..clock import wrap_clock
+from ..clock import clock_section, wrap_clock
 from ..context import trim_messages
 from ..delegation import wire_specialist_runner
 from ..eval import (
@@ -400,14 +400,15 @@ class ChatHandler:
             else None
         )
         messages = [Message("system", system_prompt)]
+        extra_fixed = self._dynamic_prompt_texts(inbound.content)
+        if attachment_message is not None:
+            extra_fixed = (*extra_fixed, attachment_message.content)
         messages.extend(
             self._fit_context(
                 history,
                 inbound.content,
                 system_prompt,
-                extra_fixed=(
-                    (attachment_message.content,) if attachment_message else ()
-                ),
+                extra_fixed=extra_fixed,
             )
         )
         if attachment_message is not None:
@@ -473,7 +474,12 @@ class ChatHandler:
             self._last_stop = run.stop_reason
             self._last_report = report
             self._last_efficiency = efficiency
-            self._append_history([user_message, Message("assistant", reply)])
+            assistant_message = Message(
+                "assistant",
+                reply,
+                provider_items=_final_provider_items(run),
+            )
+            self._append_history([user_message, assistant_message])
         delivered = writer.finish(run) if writer is not None else False
         if writer is None:
             return reply
@@ -666,6 +672,37 @@ class ChatHandler:
     def _prompt(self) -> str:
         return static_prompt(self.system_prompt, memory=self.memory_tool is not None)
 
+    def _dynamic_prompt_texts(self, goal: str) -> tuple[str, ...]:
+        """Prompt text injected by the identity/state/clock wrappers.
+
+        The context budget has to count these fixed additions too; otherwise a
+        large USER.md/SOUL.md or state document can push the request past the
+        model's window even after history has been trimmed.
+        """
+        extras: list[str] = []
+        if self.identity is not None:
+            try:
+                section = str(self.identity.prompt_section() or "")
+            except Exception as exc:  # noqa: BLE001 - identity fails open
+                log.debug("identity prompt section unavailable: %s", exc)
+                section = ""
+            if section:
+                extras.append(section)
+        if self.state_enabled:
+            manager = self._state_manager()
+            if manager is not None:
+                try:
+                    current = manager.ensure(goal)
+                    extras.append(manager.prompt_section(current))
+                except Exception as exc:  # noqa: BLE001 - state is optional
+                    log.debug("state prompt section unavailable: %s", exc)
+        if self._clock is not False:
+            try:
+                extras.append(clock_section())
+            except Exception as exc:  # noqa: BLE001 - clock fails open
+                log.debug("clock section unavailable: %s", exc)
+        return tuple(extras)
+
     def _fit_context(
         self,
         history: list[Message],
@@ -813,6 +850,14 @@ class ChatHandler:
             callback(*args)
         except Exception as exc:  # noqa: BLE001 - memory must fail open
             log.warning("memory %s failed: %s", name, exc)
+
+
+def _final_provider_items(run: RunResult) -> list[dict[str, Any]]:
+    """Return the final assistant turn's opaque provider replay items."""
+    for message in reversed(run.messages):
+        if message.role == "assistant":
+            return list(message.provider_items)
+    return []
 
 
 def _reply_text(run: RunResult) -> str:

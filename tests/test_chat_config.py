@@ -57,6 +57,40 @@ def _approval_registry(executed: list[str]) -> ToolRegistry:
     return registry
 
 
+class ReasoningProvider(PlainProvider):
+    def complete_turn(self, messages, tools) -> ModelTurn:
+        return ModelTurn(
+            text="answer",
+            provider_items=[
+                {
+                    "type": "reasoning",
+                    "id": "rs_1",
+                    "encrypted_content": "opaque",
+                }
+            ],
+        )
+
+
+def test_chat_history_persists_final_reasoning_items(tmp_path):
+    store = UnifiedSessionStore(tmp_path / "session")
+    handler = ChatHandler(
+        ReasoningProvider(),
+        max_steps=1,
+        clock=False,
+        quality=False,
+        sessions=store,
+    )
+
+    assert handler.handle(_inbound("hi")) == "answer"
+
+    loaded = store.load()
+    assert [message.role for message in loaded] == ["user", "assistant"]
+    assert loaded[-1].content == "answer"
+    assert loaded[-1].provider_items == [
+        {"type": "reasoning", "id": "rs_1", "encrypted_content": "opaque"}
+    ]
+
+
 def test_attachments_arrive_as_an_untrusted_user_turn():
     provider = PlainProvider("read it")
     inbound = InboundMessage(
@@ -327,6 +361,42 @@ def test_handler_trims_persisted_history_to_the_context_window(tmp_path):
     assert sent[-1].content == "current question"
     # The 30 persisted messages no longer all fit, so older ones were dropped.
     assert len(sent) < len(history) + 2
+
+
+def test_context_budget_counts_dynamic_identity_prompt_text(tmp_path):
+    class LargeIdentity:
+        def prompt_section(self) -> str:
+            return "PERSISTENT PROFILE\n" + ("a fact about the user\n" * 500)
+
+        def wrap_provider(self, provider):
+            return provider
+
+    store = UnifiedSessionStore(tmp_path / "session")
+    history = [
+        Message(
+            "user" if index % 2 == 0 else "assistant",
+            f"message {index}: " + "x" * 400,
+        )
+        for index in range(30)
+    ]
+    store.save(history)
+    provider = PlainProvider("ok")
+    handler = ChatHandler(
+        provider,
+        identity=LargeIdentity(),
+        max_steps=1,
+        clock=False,
+        quality=False,
+        sessions=store,
+        context_window=4_000,
+    )
+
+    handler.handle(_inbound("current question"))
+
+    sent = provider.calls[0]
+    non_system = [m for m in sent if m.role != "system"]
+    assert len(non_system) < 10
+    assert non_system[-1].content == "current question"
 
 
 def test_handler_keeps_full_history_when_no_window_is_configured(tmp_path):

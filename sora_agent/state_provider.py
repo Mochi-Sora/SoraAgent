@@ -46,6 +46,7 @@ class StatefulProvider:
             text=text,
             tool_calls=list(turn.tool_calls),
             usage=turn.usage,
+            provider_items=list(turn.provider_items),
         )
 
     def complete(self, messages: list[Message], tools: list[Any]) -> str:
@@ -74,6 +75,7 @@ class StatefulProvider:
             text=text,
             tool_calls=list(turn.tool_calls),
             usage=turn.usage,
+            provider_items=list(turn.provider_items),
         )
 
     def _augment(self, messages: list[Message]) -> list[Message]:
