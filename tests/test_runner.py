@@ -652,6 +652,36 @@ def test_openai_provider_parses_native_tool_calls(monkeypatch) -> None:
     assert sent[2]["name"] == "lookup_order"
 
 
+def test_openai_chat_provider_reuses_client_across_turns(monkeypatch) -> None:
+    created: list[dict] = []
+
+    class FakeCompletions:
+        def create(self, **payload):
+            return SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(content="ok", tool_calls=[])
+                    )
+                ],
+                usage=None,
+            )
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            created.append(kwargs)
+            self.chat = SimpleNamespace(completions=FakeCompletions())
+
+    monkeypatch.setitem(
+        sys.modules, "openai", SimpleNamespace(OpenAI=FakeClient)
+    )
+    provider = OpenAIChatProvider(model="test", api_key="test")
+
+    provider.complete_turn([Message("user", "hi")], [])
+    provider.complete_turn([Message("user", "again")], [])
+
+    assert len(created) == 1
+
+
 def test_openai_provider_reports_malformed_arguments(monkeypatch) -> None:
     class FakeCompletions:
         def create(self, **payload):

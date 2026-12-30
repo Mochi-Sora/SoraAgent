@@ -241,6 +241,21 @@ def test_codex_provider_omits_reasoning_when_effort_unset(
     assert provider.reasoning_effort is None
 
 
+def test_codex_provider_reuses_client_across_turns(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clients, _requests = _install_fake_openai(
+        monkeypatch,
+        [_Stream([_completed("ok")]), _Stream([_completed("ok")])],
+    )
+    provider = CodexOAuthProvider(model="gpt-6.3-astra", token_store=FakeStore())
+
+    provider.complete_turn([Message("user", "hi")], [])
+    provider.complete_turn([Message("user", "again")], [])
+
+    assert len(clients) == 1
+
+
 def test_codex_complete_payload_adds_vision_cache_key(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

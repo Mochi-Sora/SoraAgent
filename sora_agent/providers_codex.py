@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import os
+import threading
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -87,6 +88,9 @@ class CodexOAuthProvider:
         effort = (reasoning_effort or "").strip().lower()
         self.reasoning_effort = effort or None
         self.token_store: CodexTokenSource = token_store or CodexTokenStore()
+        self._client_lock = threading.Lock()
+        self._client_instance: Any = None
+        self._client_key: tuple[Any, ...] | None = None
 
     def _payload(
         self, messages: list[Message], tools: list[Tool]
@@ -168,6 +172,17 @@ class CodexOAuthProvider:
         raise CodexAuthError("Codex request could not be started.")
 
     def _client(self, tokens: CodexTokens) -> Any:
+        session_id = cache_key_for("chat")
+        key = (
+            tokens.access_token,
+            tokens.account_id,
+            self.base_url,
+            self.timeout,
+            session_id,
+        )
+        with self._client_lock:
+            if self._client_instance is not None and self._client_key == key:
+                return self._client_instance
         try:
             import openai  # pyright: ignore[reportMissingImports]  # lazy optional dependency
         except ImportError as exc:
@@ -175,8 +190,7 @@ class CodexOAuthProvider:
                 "CodexOAuthProvider requires the optional 'openai' package. "
                 "Install it with: pip install 'sora-agent[openai]'"
             ) from exc
-        session_id = cache_key_for("chat")
-        return openai.OpenAI(
+        client = openai.OpenAI(
             api_key=tokens.access_token,
             base_url=self.base_url,
             timeout=self.timeout,
@@ -188,6 +202,10 @@ class CodexOAuthProvider:
                 "thread-id": session_id,
             },
         )
+        with self._client_lock:
+            self._client_instance = client
+            self._client_key = key
+        return client
 
 
 class CodexVisionDescriber:

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 import uuid
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
@@ -360,6 +361,9 @@ class OpenAIResponsesProvider:
         self.temperature = None if temperature is None else float(temperature)
         effort = (reasoning_effort or "").strip().lower()
         self.reasoning_effort = effort or None
+        self._client_lock = threading.Lock()
+        self._client_instance: Any = None
+        self._client_key: tuple[Any, ...] | None = None
 
     def complete_turn(
         self, messages: list[Message], tools: list[Tool]
@@ -408,6 +412,10 @@ class OpenAIResponsesProvider:
         return self.complete_turn(messages, tools).text
 
     def _client(self) -> Any:
+        key = (self.api_key, self.base_url, self.timeout)
+        with self._client_lock:
+            if self._client_instance is not None and self._client_key == key:
+                return self._client_instance
         try:
             import openai  # pyright: ignore[reportMissingImports]  # lazy optional dependency
         except ImportError as exc:
@@ -415,8 +423,12 @@ class OpenAIResponsesProvider:
                 "OpenAIResponsesProvider requires the optional 'openai' package. "
                 "Install it with: pip install 'sora-agent[openai]'"
             ) from exc
-        return openai.OpenAI(
+        client = openai.OpenAI(
             api_key=self.api_key,
             base_url=self.base_url,
             timeout=self.timeout,
         )
+        with self._client_lock:
+            self._client_instance = client
+            self._client_key = key
+        return client

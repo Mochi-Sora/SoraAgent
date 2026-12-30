@@ -130,6 +130,28 @@ def test_round_trip_preserves_provider_items(tmp_path: Path):
     assert "provider_items" not in record["messages"][0]
 
 
+def test_session_reads_reuse_cache_and_detect_external_changes(tmp_path: Path):
+    store = UnifiedSessionStore(tmp_path)
+    store.append([Message("user", "hello")])
+
+    first = store.load()
+    second = store.load()
+    assert first[0].content == second[0].content
+    assert first[0] is not second[0]
+
+    # Mutating a returned message must not poison the cached record.
+    second[0].content = "mutated"
+    assert store.load()[0].content == "hello"
+
+    path = store.path()
+    record = json.loads(path.read_text(encoding="utf-8"))
+    record["messages"][0]["content"] = "changed externally"
+    path.write_text(json.dumps(record), encoding="utf-8")
+    os.utime(path, (time.time() + 5, time.time() + 5))
+
+    assert store.load()[0].content == "changed externally"
+
+
 def test_arbitrary_legacy_keys_always_resolve_to_the_one_history_file(
     tmp_path: Path,
 ):

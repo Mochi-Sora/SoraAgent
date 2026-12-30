@@ -14,8 +14,7 @@ from typing import Any
 from ..agent import static_prompt
 from ..approval import ApprovalGate
 from ..calendar import register_calendar_tools, resolve_calendar
-from ..clock import clock_section, wrap_clock
-from ..context import trim_messages
+from ..clock import wrap_clock
 from ..delegation import wire_specialist_runner
 from ..eval import (
     QualityGate,
@@ -35,6 +34,12 @@ from ..tool_search import FIND_TOOLS_NAME
 from ..tools import ToolRegistry
 from ..untrusted import wrap_untrusted
 from .approval import ApprovalBroker
+from .context_budget import (
+    build_attachment_context,
+    dynamic_prompt_texts,
+    fit_attachment_context,
+    fit_context,
+)
 from .sessions import UNIFIED_SESSION_KEY, UnifiedSessionStore
 from .types import (
     STREAM_DELTA_KIND,
@@ -673,35 +678,12 @@ class ChatHandler:
         return static_prompt(self.system_prompt, memory=self.memory_tool is not None)
 
     def _dynamic_prompt_texts(self, goal: str) -> tuple[str, ...]:
-        """Prompt text injected by the identity/state/clock wrappers.
-
-        The context budget has to count these fixed additions too; otherwise a
-        large USER.md/SOUL.md or state document can push the request past the
-        model's window even after history has been trimmed.
-        """
-        extras: list[str] = []
-        if self.identity is not None:
-            try:
-                section = str(self.identity.prompt_section() or "")
-            except Exception as exc:  # noqa: BLE001 - identity fails open
-                log.debug("identity prompt section unavailable: %s", exc)
-                section = ""
-            if section:
-                extras.append(section)
-        if self.state_enabled:
-            manager = self._state_manager()
-            if manager is not None:
-                try:
-                    current = manager.ensure(goal)
-                    extras.append(manager.prompt_section(current))
-                except Exception as exc:  # noqa: BLE001 - state is optional
-                    log.debug("state prompt section unavailable: %s", exc)
-        if self._clock is not False:
-            try:
-                extras.append(clock_section())
-            except Exception as exc:  # noqa: BLE001 - clock fails open
-                log.debug("clock section unavailable: %s", exc)
-        return tuple(extras)
+        return dynamic_prompt_texts(
+            self.identity,
+            self._state_manager if self.state_enabled else None,
+            goal,
+            clock_enabled=self._clock is not False,
+        )
 
     def _fit_context(
         self,
@@ -712,16 +694,14 @@ class ChatHandler:
         extra_fixed: tuple[str, ...] = (),
     ) -> list[Message]:
         """Trim persisted history to the configured context window."""
-        limit = self.max_turns * 2
-        if limit and len(history) > limit:
-            history = history[-limit:]
-        if self.context_window is None:
-            return list(history)
         fixed = self._prompt() if system_prompt is None else system_prompt
-        return trim_messages(
+        return fit_context(
             history,
-            self.context_window,
-            fixed_texts=(fixed, inbound_content, *extra_fixed),
+            inbound_content,
+            fixed,
+            context_window=self.context_window,
+            max_turns=self.max_turns,
+            extra_fixed=extra_fixed,
         )
 
     def _attachment_context(self, inbound: InboundMessage) -> str:
@@ -729,35 +709,15 @@ class ChatHandler:
         if not attachments:
             with self._lock:
                 return self._attachment_cache
-        if self.file_understander is None:
-            return (
-                "## Attached files (dynamic)\n\n"
-                "File understanding is disabled in this deployment, so the "
-                "attachments are not available."
-            )
-        try:
-            context = str(self.file_understander.understand(attachments))
-        except Exception as exc:  # noqa: BLE001 - never fail a chat turn
-            log.warning("attachment understanding failed: %s", exc)
-            context = (
-                "## Attached files (dynamic)\n\n"
-                f"The attachments could not be read: {exc}"
-            )
-        context = self._fit_attachment_context(context)
+        context = build_attachment_context(
+            attachments, self.file_understander, self.context_window
+        )
         with self._lock:
             self._attachment_cache = context
         return context
 
     def _fit_attachment_context(self, context: str) -> str:
-        if self.context_window is None or not context:
-            return context
-        limit = max(1_000, int(self.context_window * 0.5 * 4))
-        if len(context) <= limit:
-            return context
-        return (
-            context[:limit]
-            + "\n\n[... attachment context truncated to fit the context window ...]"
-        )
+        return fit_attachment_context(context, self.context_window)
 
     def _wire_delegation(self) -> None:
         if self.registry.has("delegate_task"):

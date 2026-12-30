@@ -512,6 +512,38 @@ def test_turn_from_response_collects_encrypted_reasoning_items() -> None:
     ]
 
 
+def test_responses_provider_reuses_client_across_turns(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    created: list[dict] = []
+
+    class FakeResponses:
+        def create(self, **kwargs):
+            return SimpleNamespace(
+                output=[
+                    SimpleNamespace(
+                        type="message",
+                        content=[SimpleNamespace(type="output_text", text="ok")],
+                    )
+                ],
+                usage=None,
+                error=None,
+            )
+
+    class FakeOpenAI:
+        def __init__(self, **kwargs) -> None:
+            created.append(kwargs)
+            self.responses = FakeResponses()
+
+    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=FakeOpenAI))
+    provider = OpenAIResponsesProvider(model="gpt-6.3-astra", api_key="k")
+
+    provider.complete_turn([Message("user", "hi")], [])
+    provider.complete_turn([Message("user", "again")], [])
+
+    assert len(created) == 1
+
+
 def test_responses_stream_collects_reasoning_items_without_completed_event() -> None:
     stream = _Stream(
         [

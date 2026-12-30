@@ -118,6 +118,8 @@ class UnifiedSessionStore:
             limit = DEFAULT_MAX_MESSAGES
         self.max_messages = max(1, min(limit, MAX_MESSAGES_CAP))
         self.clock = clock or _utcnow
+        self._record_cache: dict[str, Any] | None = None
+        self._record_stamp: tuple[int, int] | None = None
 
     @property
     def history_path(self) -> Path:
@@ -202,14 +204,26 @@ class UnifiedSessionStore:
                 self.history_path.unlink(missing_ok=True)
             except OSError as exc:
                 log.warning("conversation history could not be cleared: %s", exc)
+            self._record_cache = None
+            self._record_stamp = None
 
     # -- internals -------------------------------------------------------------
 
     def _read_record(self) -> dict[str, Any] | None:
         try:
-            raw = self.history_path.read_text(encoding="utf-8")
+            stat = self.history_path.stat()
         except FileNotFoundError:
+            self._record_cache = None
+            self._record_stamp = None
             return None
+        except OSError as exc:
+            log.warning("conversation history could not be read: %s", exc)
+            return None
+        stamp = (stat.st_mtime_ns, stat.st_size)
+        if stamp == self._record_stamp and self._record_cache is not None:
+            return self._record_cache
+        try:
+            raw = self.history_path.read_text(encoding="utf-8")
         except OSError as exc:
             log.warning("conversation history could not be read: %s", exc)
             return None
@@ -217,6 +231,8 @@ class UnifiedSessionStore:
             record = json.loads(raw)
         except ValueError as exc:
             log.warning("conversation history is corrupt: %s", exc)
+            self._record_cache = None
+            self._record_stamp = None
             return None
         if not isinstance(record, dict):
             return None
@@ -224,6 +240,8 @@ class UnifiedSessionStore:
             return None
         if not isinstance(record.get("messages"), list):
             return None
+        self._record_cache = record
+        self._record_stamp = stamp
         return record
 
     def _save_unlocked(
@@ -242,6 +260,8 @@ class UnifiedSessionStore:
             stamped.append((message, ts))
         if not stamped:
             self.history_path.unlink(missing_ok=True)
+            self._record_cache = None
+            self._record_stamp = None
             return
         stamped = stamped[-self.max_messages :]
         fallback = _iso(self.clock())
@@ -263,6 +283,18 @@ class UnifiedSessionStore:
         }
         text = json.dumps(record, ensure_ascii=False, indent=2, default=str)
         self._atomic_write(self.history_path, text)
+        self._cache_written(text)
+
+    def _cache_written(self, text: str) -> None:
+        try:
+            stat = self.history_path.stat()
+            parsed = json.loads(text)
+        except (OSError, ValueError):
+            self._record_cache = None
+            self._record_stamp = None
+            return
+        self._record_cache = parsed
+        self._record_stamp = (stat.st_mtime_ns, stat.st_size)
 
     def _prepare_root(self) -> None:
         existed = self.root.exists()
