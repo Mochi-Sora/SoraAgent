@@ -13,7 +13,7 @@ from typing import Any
 
 from .client import MemoryBackend
 from .daily import DailyStore
-from .entities import graph_hints
+from .entities import graph_entity_catalog, match_entities, significant_terms
 
 log = logging.getLogger(__name__)
 
@@ -24,6 +24,9 @@ _SOURCE_WEIGHTS = {"daily": 1.0, "longterm": 1.0, "graph": 0.5}
 _WORD_RE = re.compile(r"\w{2,}", re.UNICODE)
 _NEAR_DUPLICATE = 0.85
 _HINT_CACHE_MAX = 128
+_RELATION_PREDICATE_RE = re.compile(r"[a-z][a-z0-9_]{1,59}")
+_COMMUNITY_MAX_MEMBERS = 8
+_COMMUNITY_BOOST = 0.02
 
 
 @dataclass(frozen=True)
@@ -37,6 +40,11 @@ class RecallItem:
     redacted: bool = False
     timestamp: datetime | None = None
     importance: float = 0.0
+    recall_count: int = 0
+    community: int | None = None
+    entities: tuple[str, ...] = ()
+    kind: str = ""
+    inferred: bool = False
 
 
 class MemoryRecallService:
@@ -54,6 +62,10 @@ class MemoryRecallService:
         rerank: bool = True,
         redactor: Callable[[str], str] | None = None,
         session_id: str | None = None,
+        graph_facts: bool = True,
+        max_graph_facts: int = 5,
+        community_boost: bool = True,
+        min_score: float = 0.0,
     ) -> None:
         self.daily = daily
         self.backend = backend
@@ -73,8 +85,13 @@ class MemoryRecallService:
         self.rerank = bool(rerank)
         self.redactor = redactor
         self.session_id = session_id
+        self.graph_facts = bool(graph_facts)
+        self.max_graph_facts = max(0, min(int(max_graph_facts), 50))
+        self.community_boost = bool(community_boost)
+        self.min_score = max(0.0, min(float(min_score), 1.0))
         self._hints_lock = threading.Lock()
         self._hints: dict[tuple[str, str], tuple[float, tuple[str, ...]]] = {}
+        self._catalog: tuple[float, list[dict[str, Any]]] | None = None
         self.last_stats: dict[str, Any] = {}
 
     def _redact(self, content: str) -> str | None:
@@ -202,7 +219,9 @@ class MemoryRecallService:
                     log.warning("long-term memory recall failed: %s", exc)
                     if not note:
                         note = "Long-term memory was unavailable; daily results only."
-        reserve = min(2, max(0, limit // 4)) if graph_hits else 0
+        reserve = (
+            min(self.max_graph_facts, max(0, limit // 4)) if graph_hits else 0
+        )
         combined = _merge(
             daily_hits,
             active_hits,
@@ -212,8 +231,20 @@ class MemoryRecallService:
             rerank=self.rerank,
             stats=stats,
         )
+        if self.min_score > 0:
+            combined = [
+                item
+                for item in combined
+                if item.source == "graph" or item.score >= self.min_score
+            ]
+        if self.community_boost:
+            combined = self._apply_community_boost(
+                combined, active_hits, limit, stats
+            )
         if graph_hits:
             combined.extend(graph_hits[:reserve])
+        if backend is not None:
+            self._record_recalls(backend, combined)
         if any(item.redacted for item in combined):
             note = (note + " " + _REDACTION_NOTE).strip()
         elapsed = (time.perf_counter() - started) * 1000.0
@@ -224,6 +255,7 @@ class MemoryRecallService:
             "graph": len(graph_hits),
             "returned": len(combined),
             "duplicates": stats["duplicates"],
+            "community_boosted": stats.get("community_boosted", 0),
             "redacted": sum(1 for item in combined if item.redacted),
             "hints": len(entity_names),
             "fusion": self.fusion,
@@ -247,6 +279,36 @@ class MemoryRecallService:
         except Exception:  # noqa: BLE001
             return None
 
+    def _record_recalls(
+        self, backend: MemoryBackend, items: list[RecallItem]
+    ) -> None:
+        """Best-effort recall feedback on returned long-term memories."""
+
+        update = getattr(backend, "update_memory", None)
+        if not callable(update):
+            return
+        seen: set[str] = set()
+        now = datetime.now(UTC).isoformat()
+        for item in items:
+            if (
+                item.source != "longterm"
+                or not item.identifier
+                or item.identifier in seen
+            ):
+                continue
+            seen.add(item.identifier)
+            try:
+                update(
+                    item.identifier,
+                    importance=min(1.0, round(item.importance + 0.02, 4)),
+                    metadata={
+                        "recall_count": item.recall_count + 1,
+                        "last_recalled_at": now,
+                    },
+                )
+            except Exception as exc:  # noqa: BLE001 - feedback is best-effort
+                log.debug("recall write-back failed for %s: %s", item.identifier, exc)
+
     def _entity_names(
         self, backend: MemoryBackend, query: str, user_id: str
     ) -> list[str]:
@@ -257,17 +319,103 @@ class MemoryRecallService:
                 cached = self._hints.get(key)
                 if cached is not None and now - cached[0] < self.cache_ttl:
                     return list(cached[1])
-        try:
-            names, _ = graph_hints(backend, query, limit=8)
-        except Exception as exc:  # noqa: BLE001 - hints are an optimization
-            log.warning("graph hint extraction failed: %s", exc)
-            names = []
+        catalog = self._entity_catalog(backend)
+        names = match_entities(catalog, query, limit=8) if catalog else []
         if self.cache_ttl > 0:
             with self._hints_lock:
                 if len(self._hints) >= _HINT_CACHE_MAX:
                     self._hints.clear()
                 self._hints[key] = (time.monotonic(), tuple(names))
         return names
+
+    def _entity_catalog(self, backend: MemoryBackend) -> list[dict[str, Any]]:
+        now = time.monotonic()
+        with self._hints_lock:
+            cached = self._catalog
+            if cached is not None and now - cached[0] < 60.0:
+                return cached[1]
+        call = getattr(backend, "call_tool", None)
+        catalog: list[dict[str, Any]] = []
+        if callable(call):
+            try:
+                payload = call("graph_list_all", {"limit": 5000})
+                catalog = graph_entity_catalog(payload)
+            except Exception as exc:  # noqa: BLE001 - hints are an optimization
+                log.warning("graph entity catalog failed: %s", exc)
+        with self._hints_lock:
+            self._catalog = (time.monotonic(), catalog)
+        return catalog
+
+    def _apply_community_boost(
+        self,
+        items: list[RecallItem],
+        pool: list[RecallItem],
+        limit: int,
+        stats: dict[str, int],
+    ) -> list[RecallItem]:
+        anchor = next(
+            (
+                item
+                for item in items
+                if item.source == "longterm" and item.community is not None
+            ),
+            None,
+        )
+        if anchor is None:
+            return items
+        community = anchor.community
+        boosted = 0
+        updated: list[RecallItem] = []
+        for item in items:
+            if item.source == "longterm" and item.community == community:
+                updated.append(
+                    replace(item, score=round(item.score + _COMMUNITY_BOOST, 6))
+                )
+                if item is not anchor:
+                    boosted += 1
+            else:
+                updated.append(item)
+        updated.sort(key=lambda item: (-item.score, item.identifier))
+        stats["community_boosted"] = stats.get("community_boosted", 0) + boosted
+        if len(updated) >= limit:
+            return updated
+        neighbor = self._community_neighbor(
+            anchor, pool, {item.identifier for item in updated}
+        )
+        if neighbor is None:
+            return updated
+        stats["community_boosted"] = stats.get("community_boosted", 0) + 1
+        return [*updated, neighbor]
+
+    def _community_neighbor(
+        self,
+        anchor: RecallItem,
+        pool: list[RecallItem],
+        selected: set[str],
+    ) -> RecallItem | None:
+        community_pool = [
+            item
+            for item in pool
+            if item.source == "longterm" and item.community == anchor.community
+        ]
+        if len(community_pool) > _COMMUNITY_MAX_MEMBERS:
+            return None
+        members = [
+            item
+            for item in community_pool
+            if item.identifier and item.identifier not in selected
+        ]
+        if not members:
+            return None
+        anchor_entities = {name.casefold() for name in anchor.entities}
+        if anchor_entities and any(item.entities for item in members):
+            shared = [
+                item
+                for item in members
+                if len(anchor_entities & {name.casefold() for name in item.entities}) >= 2
+            ]
+            return shared[0] if shared else None
+        return members[0]
 
     def _active_hits(
         self,
@@ -278,6 +426,7 @@ class MemoryRecallService:
         entity_names: list[str] | None = None,
     ) -> tuple[list[RecallItem], list[RecallItem]]:
         hints = list(entity_names or ())
+        significant = significant_terms(query)
         options: dict[str, Any] = {
             "max_memory_chars": 1200,
             "retrieval_mode": self.retrieval_mode,
@@ -286,6 +435,9 @@ class MemoryRecallService:
             "user_id": user_id,
             "scope": "user",
         }
+        keywords = sorted(significant)[:16]
+        if keywords:
+            options["keywords"] = keywords
         if hints:
             # CortexDB's /v1/recall forwards entity hints to memory search
             # through the retrieval plan; the top-level field covers the
@@ -294,10 +446,27 @@ class MemoryRecallService:
             options["plan"] = {"entity_names": hints}
         result = backend.recall(query, top_k=limit, **options)
         hits = result.get("memories") if isinstance(result, dict) else None
+        if not isinstance(hits, list) or not hits:
+            for term_query in _single_term_queries(query, significant):
+                retry_options = dict(options)
+                retry_options.pop("keywords", None)
+                retry = backend.recall(term_query, top_k=limit, **retry_options)
+                retry_hits = (
+                    retry.get("memories") if isinstance(retry, dict) else None
+                )
+                if isinstance(retry_hits, list) and retry_hits:
+                    result = retry
+                    hits = retry_hits
+                    break
         out: list[RecallItem] = []
         graph_out: list[RecallItem] = []
         if not isinstance(hits, list):
             hits = []
+        allow_unmatched = bool(hints) and self.retrieval_mode in {
+            "auto",
+            "graph",
+            "ppr",
+        }
         for hit in hits:
             if not isinstance(hit, dict):
                 continue
@@ -307,9 +476,27 @@ class MemoryRecallService:
             content = str(memory.get("content") or "").strip()
             if not content:
                 continue
+            if (
+                significant
+                and not allow_unmatched
+                and not (significant & significant_terms(content))
+            ):
+                continue
             content, redacted = self._usable(content)
             if not content:
                 continue
+            metadata = memory.get("metadata")
+            if not isinstance(metadata, dict):
+                metadata = {}
+            kind = str(
+                metadata.get("sora_memory_kind") or metadata.get("kind") or ""
+            ).strip().lower()
+            if kind == "memory":
+                kind = ""
+            inferred = (
+                str(metadata.get("origin") or "").strip().lower() == "inference"
+                or kind == "insight"
+            )
             out.append(
                 RecallItem(
                     source="longterm",
@@ -319,18 +506,32 @@ class MemoryRecallService:
                     role=str(memory.get("role") or ""),
                     redacted=redacted,
                     timestamp=_parse_timestamp(
-                        memory.get("created_at")
+                        metadata.get("observed_at")
+                        or memory.get("created_at")
                         or memory.get("updated_at")
                     ),
                     importance=max(
                         0.0,
                         min(1.0, float(memory.get("importance") or 0.0)),
                     ),
+                    recall_count=_int_value(metadata.get("recall_count")),
+                    community=_int_or_none(metadata.get("dream_community")),
+                    entities=_entity_tuple(metadata.get("entities")),
+                    kind=kind,
+                    inferred=inferred,
                 )
             )
         facts = result.get("graph_facts") if isinstance(result, dict) else None
-        if self.retrieval_mode != "lexical" and isinstance(facts, list):
-            for fact in facts[:limit]:
+        if (
+            self.graph_facts
+            and self.max_graph_facts > 0
+            and self.retrieval_mode != "lexical"
+            and isinstance(facts, list)
+        ):
+            seen_facts: set[tuple[str, str, str]] = set()
+            for fact in facts:
+                if len(graph_out) >= self.max_graph_facts:
+                    break
                 if not isinstance(fact, dict):
                     continue
                 subject = " ".join(str(fact.get("subject") or "").split())
@@ -338,6 +539,19 @@ class MemoryRecallService:
                 obj = " ".join(str(fact.get("object") or "").split())
                 if not subject or not predicate or not obj:
                     continue
+                predicate_key = predicate.casefold()
+                if predicate_key == "co_occurs":
+                    continue
+                if not _RELATION_PREDICATE_RE.fullmatch(predicate_key):
+                    continue
+                if self.redactor is not None and (
+                    self._redact(subject) != subject or self._redact(obj) != obj
+                ):
+                    continue
+                fact_key = (subject.casefold(), predicate_key, obj.casefold())
+                if fact_key in seen_facts:
+                    continue
+                seen_facts.add(fact_key)
                 content = f"{subject} —{predicate}→ {obj}"
                 content, redacted = self._usable(content)
                 if not content:
@@ -384,7 +598,8 @@ class MemoryRecallService:
                 )
             else:
                 line = (
-                    f"- [longterm] [{item.identifier or 'memory'}] "
+                    f"- [longterm] [{item.identifier or 'memory'}]"
+                    f"{_provenance_tag(item)} "
                     f"{_one_line(item.content)}{_redaction_tag(item)}"
                 )
             candidate = "\n".join(lines + [line])
@@ -416,6 +631,40 @@ def _compact(text: str) -> str:
 
 def _redaction_tag(item: RecallItem) -> str:
     return " [redacted]" if item.redacted else ""
+
+
+def _provenance_tag(item: RecallItem) -> str:
+    if item.inferred or item.kind == "insight":
+        return " [insight · inferred]"
+    if not item.kind:
+        return ""
+    day = item.timestamp.date().isoformat() if item.timestamp else ""
+    return f" [{item.kind} · {day}]" if day else f" [{item.kind}]"
+
+
+def _single_term_queries(
+    query: str, significant: set[str]
+) -> list[str]:
+    """Fallback queries for the sidecar's multi-word coverage floor."""
+
+    normalized = " ".join(re.findall(r"[a-z0-9_]+", str(query or "").lower()))
+    ordered = sorted(significant, key=lambda term: (-len(term), term))
+    if len(ordered) == 1 and ordered[0] == normalized:
+        return []
+    return ordered[:3]
+
+
+def _int_or_none(value: Any) -> int | None:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _entity_tuple(value: Any) -> tuple[str, ...]:
+    if not isinstance(value, list):
+        return ()
+    return tuple(str(item).strip() for item in value if str(item).strip())
 
 
 def _merge(
@@ -457,7 +706,7 @@ def _merge(
     for item in items:
         recency = _recency(item.timestamp, now)
         importance = max(0.0, min(1.0, item.importance))
-        score = base.get(id(item), 0.0) + 0.01 * recency + 0.005 * importance
+        score = base.get(id(item), 0.0) + 0.02 * recency + 0.015 * importance
         if terms:
             score += 0.02 * _overlap(terms, item.content)
         ranked.append((score, replace(item, score=round(score, 6))))
@@ -556,6 +805,13 @@ def _parse_timestamp(value: Any) -> datetime | None:
     if moment.tzinfo is None:
         return moment.replace(tzinfo=UTC)
     return moment.astimezone(UTC)
+
+
+def _int_value(value: Any) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
 
 
 def _recency(moment: datetime | None, now: datetime) -> float:

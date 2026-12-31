@@ -274,8 +274,25 @@ class MemorySettings:
     recall_top_k: int = 8
     recall_max_chars: int = 6000
     retrieval_mode: str = "auto"
+    recall_graph_facts: bool = True
+    recall_max_graph_facts: int = 5
+    recall_community_boost: bool = True
+    recall_min_score: float = 0.0
     dream_hour_utc: int = 0
     dream_rounds: int = 2
+    consolidation_mode: str = "llm"
+    dream_model: str = ""
+    dream_max_items: int = 12
+    dream_max_input_chars: int = 24000
+    dream_max_item_chars: int = 600
+    dream_row_max_chars: int = 4000
+    dream_max_rows: int = 200
+    dream_max_entities: int = 30
+    dream_max_relations: int = 20
+    dream_max_inference_candidates: int = 20
+    dream_max_insights: int = 5
+    consolidate_merge_jaccard: float = 0.65
+    owner_id: str = "sora"
     ttl_days: int = 90
     sidecar_version: str = "2.139.1"
     sidecar_binary: str | None = None
@@ -290,6 +307,56 @@ class MemorySettings:
         self.retrieval_mode = mode
         self.dream_hour_utc = _as_int(self.dream_hour_utc, 0, minimum=0, maximum=23)
         self.dream_rounds = _as_int(self.dream_rounds, 2, minimum=1, maximum=20)
+        consolidation = str(self.consolidation_mode or "llm").strip().lower()
+        if consolidation not in {"llm", "heuristic"}:
+            consolidation = "llm"
+        self.consolidation_mode = consolidation
+        self.dream_model = _as_str(self.dream_model, "")
+        self.dream_max_items = _as_int(
+            self.dream_max_items, 12, minimum=1, maximum=100
+        )
+        self.dream_max_input_chars = _as_int(
+            self.dream_max_input_chars, 24000, minimum=1000, maximum=200000
+        )
+        self.dream_max_item_chars = _as_int(
+            self.dream_max_item_chars, 600, minimum=100, maximum=5000
+        )
+        self.dream_row_max_chars = _as_int(
+            self.dream_row_max_chars, 4000, minimum=100, maximum=50000
+        )
+        self.dream_max_rows = _as_int(
+            self.dream_max_rows, 200, minimum=1, maximum=5000
+        )
+        self.dream_max_entities = _as_int(
+            self.dream_max_entities, 30, minimum=0, maximum=500
+        )
+        self.dream_max_relations = _as_int(
+            self.dream_max_relations, 20, minimum=0, maximum=500
+        )
+        self.dream_max_inference_candidates = _as_int(
+            self.dream_max_inference_candidates, 20, minimum=0, maximum=200
+        )
+        self.dream_max_insights = _as_int(
+            self.dream_max_insights, 5, minimum=0, maximum=50
+        )
+        self.recall_graph_facts = _as_bool(self.recall_graph_facts, True)
+        self.recall_max_graph_facts = _as_int(
+            self.recall_max_graph_facts, 5, minimum=0, maximum=50
+        )
+        self.recall_community_boost = _as_bool(
+            self.recall_community_boost, True
+        )
+        self.recall_min_score = _as_float(
+            self.recall_min_score, 0.0, minimum=0.0, maximum=1.0
+        )
+        owner = _as_str(self.owner_id, "sora")
+        self.owner_id = owner[:200] or "sora"
+        self.consolidate_merge_jaccard = _as_float(
+            self.consolidate_merge_jaccard,
+            0.65,
+            minimum=0.5,
+            maximum=1.0,
+        )
         self.ttl_days = _as_int(self.ttl_days, 90, minimum=0, maximum=3650)
         self.sidecar_start_timeout = _as_float(
             self.sidecar_start_timeout, 20.0, minimum=1.0
@@ -312,8 +379,57 @@ class MemorySettings:
                 raw.get("recall_max_chars"), base.recall_max_chars
             ),
             retrieval_mode=_as_str(raw.get("retrieval_mode"), base.retrieval_mode),
+            recall_graph_facts=_as_bool(
+                raw.get("recall_graph_facts"), base.recall_graph_facts
+            ),
+            recall_max_graph_facts=_as_int(
+                raw.get("recall_max_graph_facts"), base.recall_max_graph_facts
+            ),
+            recall_community_boost=_as_bool(
+                raw.get("recall_community_boost"), base.recall_community_boost
+            ),
+            recall_min_score=_as_float(
+                raw.get("recall_min_score"), base.recall_min_score
+            ),
             dream_hour_utc=_as_int(raw.get("dream_hour_utc"), base.dream_hour_utc),
             dream_rounds=_as_int(raw.get("dream_rounds"), base.dream_rounds),
+            consolidation_mode=_as_str(
+                raw.get("consolidation_mode"), base.consolidation_mode
+            ),
+            dream_model=_as_str(raw.get("dream_model"), base.dream_model),
+            dream_max_items=_as_int(
+                raw.get("dream_max_items"), base.dream_max_items
+            ),
+            dream_max_input_chars=_as_int(
+                raw.get("dream_max_input_chars"), base.dream_max_input_chars
+            ),
+            dream_max_item_chars=_as_int(
+                raw.get("dream_max_item_chars"), base.dream_max_item_chars
+            ),
+            dream_row_max_chars=_as_int(
+                raw.get("dream_row_max_chars"), base.dream_row_max_chars
+            ),
+            dream_max_rows=_as_int(
+                raw.get("dream_max_rows"), base.dream_max_rows
+            ),
+            dream_max_entities=_as_int(
+                raw.get("dream_max_entities"), base.dream_max_entities
+            ),
+            dream_max_relations=_as_int(
+                raw.get("dream_max_relations"), base.dream_max_relations
+            ),
+            dream_max_inference_candidates=_as_int(
+                raw.get("dream_max_inference_candidates"),
+                base.dream_max_inference_candidates,
+            ),
+            dream_max_insights=_as_int(
+                raw.get("dream_max_insights"), base.dream_max_insights
+            ),
+            consolidate_merge_jaccard=_as_float(
+                raw.get("consolidate_merge_jaccard"),
+                base.consolidate_merge_jaccard,
+            ),
+            owner_id=_as_str(raw.get("owner_id"), base.owner_id),
             ttl_days=_as_int(raw.get("ttl_days"), base.ttl_days),
             sidecar_version=_as_str(raw.get("sidecar_version"), base.sidecar_version),
             sidecar_binary=_as_optional_str(raw.get("sidecar_binary")),

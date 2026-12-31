@@ -9,6 +9,95 @@ installable tags.
 Unreleased work is listed under `[Unreleased]` and renamed to the release
 version (with its date) when the tag is cut.
 
+## [0.6.1] - 2026-12-31
+
+### Fixed
+
+- **Dream memory is now real consolidation, not verbatim transfer.** The
+  nightly dream previously copied every chat row into CortexDB as `sora_kind:
+  verbatim`, built the graph from capitalized tokens (`Hey`, `Whenever`, …),
+  merged duplicates by inserting a third row, lost timestamps, and created then
+  deleted `dream:link` inferences every run. Dream now sends each pre-filtered
+  (and redacted) day transcript to the configured provider/model and stores
+  curated, self-contained memories with `observed_at`, `source_days`,
+  `last_seen`, and `sora_memory_kind`. A malformed JSON reply gets one repair
+  attempt; provider failures keep the daily rows for the next night. The
+  heuristic fallback (mock provider or `consolidation_mode=heuristic`) still
+  works offline and writes no graph data.
+- **Duplicates and conflicts are resolved at write time.** Memory ids are
+  content hashes (`mem:<sha256[:16]>`) and exact hits update in place. Near
+  duplicates (token Jaccard ≥ `consolidate_merge_jaccard` = 0.65 or
+  containment) update the existing row with the richer content, max
+  importance, unioned source days/ids/entities/topics, earliest `observed_at`,
+  and `last_seen`; within-batch duplicates are folded first. Near matches with
+  differing numbers or weekdays write a durable `dream:conflict:<hash>`
+  (importance 0.8, `wake_requested=true`, optional wake model) and then
+  hard-delete the superseded row. `dream_max_conflicts` caps conflicts per run.
+- **Durable kinds.** `preference`, `decision`, and `fact` memories carry
+  `durable: true`, no `sora_expires_at`, and never decay or expire; `event`,
+  `task`, `note`, and `insight` keep the 90-day TTL and ×0.98/day decay.
+- **Recall noise and relevance.** Recall now matches canonical entity names
+  and aliases from `graph_list_all` instead of extracting capitalized tokens;
+  renders graph facts only for typed predicates (never `co_occurs`), capped at
+  `recall_max_graph_facts` (5) with dedupe/redaction; filters lexical
+  long-term hits to significant query terms with a single-term retry when the
+  sidecar's coverage floor rejects a long question; boosts same-community
+  memories and adds at most one two-entity neighbour; uses `observed_at` for
+  recency; labels long-term lines with provenance (`[fact · YYYY-MM-DD]`,
+  `[insight · inferred]`); records `recall_count`/`last_recalled_at` and a
+  `+0.02` importance write-back; and honors `recall_min_score`,
+  `recall_graph_facts`, and `recall_community_boost`.
+- **Owner principal unification.** Desktop, CLI chat, and Scheduled now share
+  `features.memory.owner_id` (default `sora`; env `SORA_MEMORY_OWNER_ID`,
+  with `SORA_MEMORY_USER_ID` honored as a legacy fallback). External channel
+  principals remain `<channel>:<sender_id>`. `sora-memory recall` and
+  `daily-search` accept `--user`.
+
+### Added
+
+- **Graph-native knowledge pipeline.** Consolidation emits canonical typed
+  entities and typed relations that are written through CortexDB's native
+  memory graph (no `co_occurs`). The dream projects memory↔entity mentions into
+  a memory graph, runs deterministic Louvain community detection, persists
+  `dream_community` labels on memories, and reports per-community members, top
+  entities, and top topics. Candidate two-hop pairs within a community and
+  principal (≥2 shared neighbours, not directly connected, capped at
+  `dream_max_inference_candidates`) are judged by the model for implied
+  insights; accepted items (confidence ≥ 0.6, ≤ `dream_max_insights`,
+  deduped/updated by hash) are saved as `kind: "insight"`,
+  `origin: "inference"` with source memory ids, confidence, and the normal TTL.
+- **Legacy rebuild and migration.** `sora-memory rebuild [--dry-run] [--day
+  YYYY-MM-DD ...]` reconstructs legacy verbatim days from CortexDB
+  (`source_day`/`source_message_id`, `dream:merge` only when sources are
+  missing), consolidates them under `owner_id`, deletes legacy
+  verbatim/merge/link rows after their day succeeds, and cleans the legacy
+  graph (all `co_occurs` edges plus orphan `entity:*`/`memory:*` nodes not
+  referenced by kept memories) with the sidecar stopped under the dream lock
+  and pre/post active snapshots. Re-running is idempotent. The first 0.6.1
+  nightly dream auto-runs the rebuild when legacy rows are detected and sets
+  `legacy_rebuilt: true` in the report.
+- **Doctor visibility.** `sora-memory doctor` reports consolidation mode/model,
+  counts by `sora_kind`, known principals, graph entity/relation counts,
+  embedder state, and a legacy-verbatim warning; `sora doctor`'s memory row
+  shows consolidation mode/model and warns when legacy verbatim rows remain.
+- **Consolidation configuration:** `SORA_MEMORY_CONSOLIDATION_MODE` (`llm` \|
+  `heuristic`), `SORA_MEMORY_DREAM_MODEL`, `SORA_MEMORY_DREAM_MAX_ITEMS` (12),
+  `DREAM_MAX_INPUT_CHARS` (24000), `DREAM_MAX_ITEM_CHARS` (600),
+  `DREAM_ROW_MAX_CHARS` (4000), `DREAM_MAX_ROWS` (200), `DREAM_MAX_ENTITIES`
+  (30), `DREAM_MAX_RELATIONS` (20), `DREAM_MAX_INFERENCE_CANDIDATES` (20),
+  `DREAM_MAX_INSIGHTS` (5), `CONSOLIDATE_MERGE_JACCARD` (0.65),
+  `RECALL_GRAPH_FACTS`, `RECALL_MAX_GRAPH_FACTS` (5),
+  `RECALL_COMMUNITY_BOOST`, `RECALL_MIN_SCORE`, and `DREAM_MAX_UPDATES` raised
+  to 600; `DREAM_ROUNDS`, `DREAM_MAX_INFERENCES`, `DREAM_EDGE`,
+  `DREAM_MERGE`, and `DREAM_MAX_MERGES` remain accepted as deprecated keys.
+
+### Changed
+
+- **Dream artifacts.** The transient `dream:link` create-then-delete pass is
+  removed; cleanup only deletes legacy `dream:link` rows, while rebuild removes
+  legacy merge/link rows and the garbage graph. Protocol stays 2.3.0 and the
+  `sora-desktop` bridge stays pinned to 0.3.7; SoraDesk 0.3.7 is compatible.
+
 ## [0.6.0] - 2026-12-30
 
 ### Fixed

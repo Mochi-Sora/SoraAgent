@@ -391,11 +391,50 @@ def _memory_status(settings: Settings, secrets: dict[str, str]) -> str:
         return f"Unavailable ({type(exc).__name__})"
     if not config.enabled or config.daily_only:
         return "Daily-only (long-term off)"
+    mode = f"consolidation {config.consolidation_mode}"
+    if config.dream_model:
+        mode += f" / {config.dream_model}"
     if config.sidecar_path.exists():
-        return "Long-term (configured; not probed)"
-    if config.auto_download:
-        return "Long-term (sidecar not downloaded; auto-download enabled)"
-    return "Unavailable (sidecar not downloaded)"
+        status = f"Long-term ({mode}; configured; not probed)"
+    elif config.auto_download:
+        status = f"Long-term ({mode}; sidecar not downloaded; auto-download enabled)"
+    else:
+        status = "Unavailable (sidecar not downloaded)"
+    legacy = _legacy_verbatim_count(config.db_path)
+    if legacy:
+        status += f"; {legacy} legacy verbatim rows — run sora-memory rebuild"
+    return status
+
+
+def _legacy_verbatim_count(path: Path) -> int:
+    if not path.exists():
+        return 0
+    try:
+        import json
+        import sqlite3
+
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    except Exception:  # noqa: BLE001 - doctor must still render
+        return 0
+    try:
+        legacy = 0
+        for (metadata,) in conn.execute("SELECT metadata FROM messages"):
+            if isinstance(metadata, bytes):
+                metadata = metadata.decode("utf-8", "replace")
+            try:
+                data = json.loads(metadata or "{}")
+            except (TypeError, ValueError):
+                continue
+            if isinstance(data, dict) and data.get("sora_kind") in {
+                "verbatim",
+                "merged",
+            }:
+                legacy += 1
+        return legacy
+    except Exception:  # noqa: BLE001 - doctor must still render
+        return 0
+    finally:
+        conn.close()
 
 
 def _warnings(

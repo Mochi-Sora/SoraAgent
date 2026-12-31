@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+from typing import Any, cast
+
 from sora_agent.approval import AutoApprovalGate
 from sora_agent.channels.chat import ChatHandler
 from sora_agent.channels.sessions import UnifiedSessionStore
@@ -537,4 +540,34 @@ def test_chat_handler_derives_a_principal_from_sender_and_channel() -> None:
     assert (
         handler._principal_id(InboundMessage("cli", "local", "local", "hi"))
         == "sora"
+    )
+    assert (
+        handler._principal_id(InboundMessage("desktop", "desktop", "desktop:main", "hi"))
+        == "sora"
+    )
+
+    memory = SimpleNamespace(
+        config=SimpleNamespace(owner_id="owner-7"),
+        tool=lambda: None,
+    )
+    owner_handler = ChatHandler(
+        PlainProvider(),
+        memory=cast(Any, memory),
+        max_steps=1,
+        clock=False,
+        quality=False,
+    )
+    assert (
+        owner_handler._principal_id(
+            InboundMessage("desktop", "desktop", "desktop:main", "hi")
+        )
+        == "owner-7"
+    )
+    assert (
+        owner_handler._principal_id(InboundMessage("cli", "local", "local", "hi"))
+        == "owner-7"
+    )
+    assert (
+        owner_handler._principal_id(InboundMessage("telegram", "bob", "chat", "hi"))
+        == "telegram:bob"
     )

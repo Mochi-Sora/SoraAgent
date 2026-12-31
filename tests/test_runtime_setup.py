@@ -676,3 +676,100 @@ def test_disabled_memory_falls_back_to_daily_only(monkeypatch, tmp_path):
         assert hook.config.enabled is True
     finally:
         hook.close()
+
+
+def test_memory_consolidator_uses_main_provider_model(monkeypatch, tmp_path):
+    from sora_agent.memory.consolidate_llm import ProviderConsolidator
+
+    settings = recommended_settings()
+    settings.provider.kind = "openai"
+    settings.provider.model = "gpt-6.3-astra"
+    settings.features.memory = MemorySettings(
+        enabled=True,
+        sidecar=False,
+        auto_download=False,
+        dream=False,
+        backup=False,
+        wake=False,
+    )
+    settings.paths.memory_root = str(tmp_path / "memory")
+    monkeypatch.setenv("SORA_MEMORY", "1")
+
+    hook = build_memory(
+        settings, identity=None, secrets={"OPENAI_API_KEY": "sk-test"}
+    )
+    assert hook is not None
+    try:
+        assert isinstance(hook._consolidator, ProviderConsolidator)
+        assert hook._consolidator.provider.model == "gpt-6.3-astra"
+    finally:
+        hook.close()
+
+
+def test_memory_consolidator_honours_dream_model_override(monkeypatch, tmp_path):
+    from sora_agent.memory.consolidate_llm import ProviderConsolidator
+
+    settings = recommended_settings()
+    settings.provider.kind = "openai"
+    settings.provider.model = "gpt-6.3-astra"
+    settings.features.memory = MemorySettings(
+        enabled=True,
+        sidecar=False,
+        auto_download=False,
+        dream=False,
+        backup=False,
+        wake=False,
+        dream_model="gpt-5.6-luna",
+    )
+    settings.paths.memory_root = str(tmp_path / "memory")
+    monkeypatch.setenv("SORA_MEMORY", "1")
+
+    hook = build_memory(
+        settings, identity=None, secrets={"OPENAI_API_KEY": "sk-test"}
+    )
+    assert hook is not None
+    try:
+        assert isinstance(hook._consolidator, ProviderConsolidator)
+        assert hook._consolidator.provider.model == "gpt-5.6-luna"
+        assert hook.config.dream_model == "gpt-5.6-luna"
+    finally:
+        hook.close()
+
+
+def test_memory_consolidator_uses_heuristic_for_mock_and_explicit_mode(
+    monkeypatch, tmp_path
+):
+    from sora_agent.memory.consolidate_llm import HeuristicConsolidator
+
+    settings = recommended_settings()
+    settings.features.memory = MemorySettings(
+        enabled=True,
+        sidecar=False,
+        auto_download=False,
+        dream=False,
+        backup=False,
+        wake=False,
+    )
+    settings.paths.memory_root = str(tmp_path / "memory")
+    monkeypatch.setenv("SORA_MEMORY", "1")
+    monkeypatch.delenv("SORA_PROVIDER", raising=False)
+    monkeypatch.delenv("SORA_MEMORY_CONSOLIDATION_MODE", raising=False)
+
+    hook = build_memory(settings, identity=None, secrets={})
+    assert hook is not None
+    try:
+        assert isinstance(hook._consolidator, HeuristicConsolidator)
+    finally:
+        hook.close()
+
+    settings.provider.kind = "openai"
+    settings.provider.model = "gpt-6.3-astra"
+    settings.features.memory.consolidation_mode = "heuristic"
+    hook2 = build_memory(
+        settings, identity=None, secrets={"OPENAI_API_KEY": "sk-test"}
+    )
+    assert hook2 is not None
+    try:
+        assert isinstance(hook2._consolidator, HeuristicConsolidator)
+    finally:
+        hook2.close()

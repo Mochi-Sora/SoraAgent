@@ -260,7 +260,7 @@ def test_dream_redacts_legacy_daily_content_before_transfer(
     assert daily.count(yesterday.date()) == 0
 
 
-def test_dream_preserves_fully_redacted_daily_rows(tmp_path: Path) -> None:
+def test_dream_drops_fully_redacted_daily_rows(tmp_path: Path) -> None:
     store = profile_store(tmp_path)
     yesterday = datetime.now(UTC) - timedelta(days=1)
     daily = DailyStore(
@@ -287,13 +287,11 @@ def test_dream_preserves_fully_redacted_daily_rows(tmp_path: Path) -> None:
 
     report = hook.dream()
     assert report["errors"] == []
-    assert len(backend.memories) == 2
-    for record in backend.memories.values():
-        assert record["content"] == "[profile details withheld]"
-        assert record["metadata"]["profile_redacted"] is True
-    assert report["transferred_days"][0]["messages"] == 2
+    assert backend.memories == {}
+    entry = report["consolidated_days"][0]
+    assert entry["items"] == 0
+    assert entry["deleted"] is True
     assert daily.count(yesterday.date()) == 0
-
 
 def test_recall_redacts_daily_and_longterm_profile_content(
     tmp_path: Path,

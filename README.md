@@ -7,7 +7,7 @@
 <p align="center"><strong>The self-hosted agent runtime that stays small, explicit, and yours.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/Mochi-Sora/SoraAgent/releases"><img src="https://img.shields.io/badge/version-0.6.0-1f6feb" alt="Version 0.6.0"></a>
+  <a href="https://github.com/Mochi-Sora/SoraAgent/releases"><img src="https://img.shields.io/badge/version-0.6.1-1f6feb" alt="Version 0.6.1"></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.11%2B-3776ab" alt="Python 3.11+"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-2ea44f" alt="AGPL-3.0-only"></a>
   <a href="https://github.com/Mochi-Sora/SoraAgent-Benchmarks"><img src="https://img.shields.io/badge/live%20benchmark%20%C2%B7%200.5.4-90.6%2F100-6f42c1" alt="Live benchmark 90.6/100 on SoraAgent 0.5.4"></a>
@@ -159,13 +159,13 @@ No model key yet? Choose the offline mock provider in setup and try the full loo
 **macOS / Linux**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.6.0/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.6.1/install.sh | bash
 ```
 
 **Windows (PowerShell)**
 
 ```powershell
-irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.6.0/install.ps1 | iex
+irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.6.1/install.ps1 | iex
 ```
 
 Windows PowerShell 5.1 or newer; installs per-user. The macOS/Linux installer
@@ -190,7 +190,7 @@ SoraDesk can be used alongside Telegram or any other channel. Pass `--with-bridg
 `SORA_BRIDGE=install|skip`) to pre-answer the bridge prompt, for example:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.6.0/install.sh \
+curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.6.1/install.sh \
   | bash -s -- --mode recommended --with-bridge
 ```
 
@@ -222,28 +222,28 @@ Common options:
 
 ```bash
 # Install and start Recommended Setup (everything on)
-curl -fsSL .../v0.6.0/install.sh | bash -s -- --mode recommended
+curl -fsSL .../v0.6.1/install.sh | bash -s -- --mode recommended
 
 # Install and start Advanced Setup (optional subsystems off)
-curl -fsSL .../v0.6.0/install.sh | bash -s -- --mode advanced
+curl -fsSL .../v0.6.1/install.sh | bash -s -- --mode advanced
 
 # Install only; run `sora setup` yourself later
-curl -fsSL .../v0.6.0/install.sh | bash -s -- --no-setup
+curl -fsSL .../v0.6.1/install.sh | bash -s -- --no-setup
 
 # Do not touch system packages; fail if a prerequisite is missing
-curl -fsSL .../v0.6.0/install.sh | bash -s -- --no-deps
+curl -fsSL .../v0.6.1/install.sh | bash -s -- --no-deps
 
 # Core package only (no optional extras; no `sora` wizard)
-curl -fsSL .../v0.6.0/install.sh | SORA_EXTRAS=none bash
+curl -fsSL .../v0.6.1/install.sh | SORA_EXTRAS=none bash
 
 # Select a branch or release tag (the v prefix is optional)
-curl -fsSL .../v0.6.0/install.sh | bash -s -- --version main
+curl -fsSL .../v0.6.1/install.sh | bash -s -- --version main
 
 # Install from a local checkout
 ./install.sh --source .
 
 # Uninstall (add --purge to delete ~/.sora_agent data as well)
-curl -fsSL .../v0.6.0/install.sh | bash -s -- --uninstall
+curl -fsSL .../v0.6.1/install.sh | bash -s -- --uninstall
 ```
 
 On Windows, set options through environment variables before `irm ... | iex`
@@ -251,8 +251,8 @@ On Windows, set options through environment variables before `irm ... | iex`
 parameters:
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.6.0/install.ps1))) -Mode recommended
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.6.0/install.ps1))) -Version main -NoSetup
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.6.1/install.ps1))) -Mode recommended
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.6.1/install.ps1))) -Version main -NoSetup
 ```
 
 | Option | Environment variable | Default |
@@ -1499,9 +1499,10 @@ MemoryRecallService ──► DailyStore (recent days, verbatim SQLite)
 after_run ──► redact via identity firewall ──► DailyStore append
    │
    ▼ nightly (DreamScheduler) or `sora-memory dream`
-DreamRunner: backup → transfer main+specialist daily→CortexDB →
-dedupe → conflicts → graph hints → Louvain communities → inferred links →
-optional rules → decay → expire → mark → post-consolidation backup → report
+DreamRunner: backup → LLM consolidation of main+specialist daily transcripts →
+exact/near dedupe + conflicts in place → typed entities/relations → Louvain
+communities → LLM-judged insights → optional rules → decay/expire (non-durable)
+→ post-consolidation backup → report
 ```
 
 - **Daily verbatim memory**: one SQLite file per UTC day
@@ -1516,19 +1517,23 @@ optional rules → decay → expire → mark → post-consolidation backup → r
   force a recall, so self-contained tasks skip the extra latency and tokens.
   Results are framed as *untrusted data, not instructions*. Scopes: `auto`
   (daily + long-term), `daily`, `longterm`. Daily recall is scoped to the
-  active conversation. Long-term memory is keyed by principal: channel messages
-  use `<channel>:<sender_id>`, while the CLI uses `SORA_MEMORY_USER_ID`
-  (default `sora`). Daily and long-term results are fused with reciprocal rank
-  fusion (source weights plus recency and importance), so one weak hit cannot
-  dominate just because its source has a low maximum. `recall_fusion=normalized`
-  restores the pre-0.5 ordering. Near-duplicate results are suppressed and a
-  query-overlap rerank nudges on-topic hits. Rendering follows the ranking line
-  by line, so a long daily section cannot hide the top long-term fact. The
-  rendered recall budget is clamped below `limits.max_tool_result_chars`, so the
-  tool wrapper does not silently cut the ranked tail. `sora doctor` reports when
-  CortexDB has no embedder and recall is lexical/graph-only, and `sora-memory
-  doctor` shows the last recall's latency and per-source hit counts. Every hit
-  passes back through the identity redactor.
+  active conversation. Long-term memory is keyed by principal: desktop, CLI,
+  and Scheduled share `features.memory.owner_id` (default `sora`, env
+  `SORA_MEMORY_OWNER_ID`; `SORA_MEMORY_USER_ID` remains honored as a legacy
+  fallback), while external channel messages use `<channel>:<sender_id>`.
+  Daily and long-term results are fused with reciprocal rank fusion (source
+  weights plus `0.02 * recency` and `0.015 * importance`), and `recall_min_score`
+  can drop weak hits (`recall_fusion=normalized` restores the pre-0.5 ordering).
+  Near-duplicate results are suppressed and a query-overlap rerank nudges
+  on-topic hits. Rendering follows the ranking line by line, so a long daily
+  section cannot hide the top long-term fact; long-term lines carry a provenance
+  tag (`[fact · 2026-12-28]`, `[insight · inferred]`). The rendered recall budget
+  is clamped below `limits.max_tool_result_chars`, so the tool wrapper does not
+  silently cut the ranked tail. `sora doctor` reports when CortexDB has no
+  embedder and recall is lexical/graph-only, and `sora-memory doctor` shows the
+  last recall's latency, per-source hit counts, consolidation mode/model,
+  counts by `sora_kind`, known principals, graph entity/relation counts, and a
+  legacy-verbatim warning. Every hit passes back through the identity redactor.
 - **Long-term store**: an external `cortexdb-grpc` sidecar that owns the active
   database. Python speaks JSON over loopback (no gRPC/protobuf dependency) on a
   dynamically chosen free port with a bearer token at
@@ -1552,47 +1557,76 @@ optional rules → decay → expire → mark → post-consolidation backup → r
   existed. A dead client is probed and restarted every few seconds instead of
   being cached forever. `sora-memory download|start|stop|doctor` exposes the
   lifecycle; `stop` force-stops an adopted sidecar.
-- **Graph-aware recall**: in `auto`/`graph`/`ppr` modes, recall passes entity
-  hints to CortexDB and renders a bounded, redacted **Graph facts** section
-  from the native entity/relation graph. Lexical mode skips graph hints.
+- **Graph-aware recall**: canonical entity names and aliases are matched from
+  the CortexDB graph (`graph_list_all`) and passed as entity hints in
+  `auto`/`graph`/`ppr` modes, so entity-linked memories are reachable even when
+  the wording differs. Lexical long-term hits must share a significant query
+  token (or arrive through entity hints); when a long question is under the
+  sidecar's multi-word coverage floor, recall retries with its strongest single
+  significant term. **Graph facts** render only validated typed predicates
+  (never `co_occurs`), capped at `recall_max_graph_facts` (default 5), 
+  deduplicated and redacted; `recall_graph_facts=false` disables them. Memories
+  whose `dream_community` matches the top hit's community get a small RRF boost
+  and at most one same-community neighbour (sharing two entities) is added when
+  the result is below `k` (`recall_community_boost`). Returned long-term
+  memories feed back `recall_count`, `last_recalled_at`, and `+0.02` importance
+  (capped at 1.0) best-effort, and recency uses `metadata.observed_at` when
+  present.
 - **Fail-open**: if the sidecar is unavailable, long-term recall degrades to
   daily results with an explicit note and the backend is retried at most every
   30 seconds. A broken memory hook never breaks a run.
 - **Dream consolidation**: pending day files (strictly before today) from the
-  main and every specialist are verified-saved to CortexDB. Main ids are
-  `daily:<date>:<row id>`; specialist ids are
-  `specialist:<id>:daily:<date>:<row id>` and carry `source="specialist"`,
-  `specialist_id`, and the specialist name. Only successfully transferred rows
-  are deleted; rows appended during the run stay for the next dream. A row that
-  fails transfer is retried immediately, then kept for the next midnight; a
-  second nightly transient failure forgets it (deleted and recorded in the
-  report), while a CortexDB 4xx validation error (such as a rejected request
-  field) keeps the verbatim row and only records the failed transfer. Transfers
-  carry a relative `ttl_seconds` value derived from `SORA_MEMORY_TTL_DAYS`, the
-  field CortexDB's `memory_save` accepts, alongside `sora_expires_at` metadata.
-  New memories are marked half-done (`dream_round=1`, due next midnight); the next
-  run processes them alongside the new daily rows and marks them complete
-  (`dream_round=2`, `dream_due=null`). The pipeline deduplicates exact
-  normalized memories, resolves conflicting numeric claims into a durable
-  conflict record (which can engage the optional wake model), projects
-  CortexDB's native memory→entity mentions into
-  memory-to-memory edges (falling back to a token-overlap graph when graph
-  tools are unavailable), runs a dependency-free deterministic Louvain
-  community pass, generates transient two-hop link
-  diagnostics, optionally applies configured rules, decays importance once
-  per UTC day for every memory (default ×0.98, floor 0.05), expires records by
-  explicit `expires_at` or the default TTL, and writes a JSON report. Lifecycle
-  passes list the whole store rather than only the `dream_max_memories`
-  cohort window, and capped decay/mark passes rotate by last-run time (expiry
-  runs earliest-first) so memories beyond `dream_max_updates` are not starved.
-  Durable graph relationships come from CortexDB entities/relations. A merged
-  canonical record and a conflict record are retained with `durable: true`,
-  and their source records are marked superseded; only transient `dream:link`
-  diagnostics and pre-durable artifacts are removed at the end of the run.
-  `dream_community` labels are persisted metadata but are not yet consumed by
-  recall. A file lock (`dream.lock`) makes concurrent dreams fail fast. If the
-  sidecar is unavailable, the fallback consolidation report records the backend
-  error in `errors` so the failure is visible in `sora-memory dream` and logs.
+  main and every specialist are redacted, pre-filtered (greetings, acks,
+  placeholders dropped), and sent to the configured provider/model
+  (`SORA_MEMORY_CONSOLIDATION_MODE=llm`, default; `heuristic` and the mock
+  provider skip the model). The model returns strict JSON with self-contained
+  memories plus canonical typed entities and typed relations; validation caps
+  items, entities, and relations, rejects stopwords/interjections and
+  `co_occurs`, resolves aliases, and derives `observed_at` from source turns.
+  A malformed reply gets one repair attempt; provider/transport errors keep the
+  daily rows for the next night. Rows appended during the run stay; only
+  successfully consolidated rows are deleted. Memory ids are
+  `mem:<sha256[:16]>` of normalized content for exact dedupe/update in place;
+  near-duplicates (token Jaccard ≥ `consolidate_merge_jaccard` or containment)
+  update the existing row (richer content, max importance, source days/ids,
+  earliest `observed_at`, `last_seen`). Near matches with different numbers or
+  weekdays become a durable `dream:conflict:<hash>` (importance 0.8,
+  `wake_requested=true`, optional wake model) and supersede the older row, which
+  is hard-deleted after the conflict is safe. Durable kinds `preference`,
+  `decision`, and `fact` carry `durable: true` and never expire or decay;
+  `event`, `task`, `note`, and `insight` keep `SORA_MEMORY_TTL_DAYS` (90) with
+  `sora_expires_at`/`ttl_seconds`. Decay drops importance ×0.98/day (floor 0.05)
+  on non-durable rows; expiry deletes due rows earliest-first. Lifecycle passes
+  cover the whole store, and capped decay passes rotate by `last_decay`.
+- **Graph, communities, and insights**: validated typed entities and relations
+  are saved with each memory through CortexDB's native graph (never
+  `co_occurs`). Dream projects the native memory→entity mentions into a memory
+  graph (hub guard >100 members), runs deterministic Louvain community
+  detection, stores `dream_community` labels, and records per-community
+  members, top entities, and top topics in the report. Candidate two-hop memory
+  pairs in the same community and principal (not directly connected, ≥2 shared
+  neighbours, capped at `dream_max_inference_candidates`) are sent to the model
+  for **insights**; accepted items (confidence ≥ 0.6, at most
+  `dream_max_insights`, redacted, deduped/updated by hash) are saved as
+  `kind: "insight"`, `origin: "inference"` with source memory ids, confidence,
+  and the normal 90-day TTL. Heuristic/mock runs write no entities, relations,
+  or insights. The old `dream:link` create/delete churn is gone; cleanup only
+  removes legacy `dream:link` rows, and optional configured `rules_apply` still
+  runs. A file lock (`dream.lock`) makes concurrent dreams fail fast; reports
+  are JSON under `memory/dream/reports/`. If the sidecar is unavailable,
+  daily-only fallback records the backend error in `errors`.
+- **Legacy rebuild & migration**: `sora-memory rebuild [--dry-run] [--day
+  YYYY-MM-DD ...]` reconstructs each legacy verbatim day from CortexDB
+  (`source_day`/`source_message_id`; `dream:merge` rows only when their sources
+  are missing), consolidates it with the current extractor under `owner_id`,
+  deletes old verbatim/merge/link rows after their day succeeds, and cleans the
+  legacy graph (all `co_occurs` edges, orphan `entity:*`/`memory:*` nodes not
+  referenced by kept memories) with the sidecar stopped under the dream lock
+  and pre/post active snapshots; reports include deleted rows and removed graph
+  counts, and re-running is idempotent. The first nightly dream on 0.6.1
+  auto-runs this rebuild when legacy verbatim rows are detected
+  (`legacy_rebuilt: true` in the report). `sora-memory recall` and
+  `daily-search` accept `--user <principal>` (default `owner_id`).
 - **Daily-only mode**: if memory is disabled (or enabled but CortexDB is
   unavailable), daily stores are the whole memory. No transfer, relationships,
   fact extraction, conflicts, or decay run. A simple consolidator deduplicates
@@ -1625,15 +1659,31 @@ optional rules → decay → expire → mark → post-consolidation backup → r
 | --- | --- | --- |
 | `SORA_MEMORY` | `true` | Master switch; `0` disables memory entirely. Setting `features.memory.enabled=false` without this env switch uses daily-only mode; `features.memory.sidecar=false` also selects daily-only mode and never starts the sidecar. |
 | `SORA_MEMORY_ROOT` | `~/.sora_agent` | Root for db, daily files, backups, logs. |
-| `SORA_MEMORY_USER_ID` | `sora` | CLI/local long-term namespace; channel messages use `<channel>:<sender_id>`. |
+| `SORA_MEMORY_OWNER_ID` | `sora` | Principal shared by desktop, CLI chat, and Scheduled (falls back to `SORA_MEMORY_USER_ID`); external channels use `<channel>:<sender_id>`. |
 | `SORA_MEMORY_RECALL_TOP_K` | `8` (1–50) | Recall result budget. |
 | `SORA_MEMORY_RECALL_MAX_CHARS` | `6000` | Rendered recall text cap. |
 | `SORA_MEMORY_RECALL_MODE` | `auto` | Retrieval mode: `auto`, `lexical`, `graph`, `ppr`. |
 | `SORA_MEMORY_RECALL_DAYS` | `7` | Days of daily memory searched per recall (1–366). |
 | `SORA_MEMORY_RECALL_FUSION` | `rrf` | Rank fusion: `rrf` or `normalized`. |
-| `SORA_MEMORY_RECALL_CACHE_TTL` | `300` | Seconds to cache `graph_hints` per query and principal; `0` disables. |
+| `SORA_MEMORY_RECALL_CACHE_TTL` | `300` | Seconds to cache canonical entity hints per query and principal; `0` disables. |
 | `SORA_MEMORY_RECALL_RERANK` | `true` | Near-duplicate suppression and query-overlap rerank. |
-| `SORA_MEMORY_TTL_DAYS` | `90` | Default lifetime for transferred verbatim memories; `0` disables TTL expiry. |
+| `SORA_MEMORY_RECALL_GRAPH_FACTS` | `true` | Render typed graph facts (legacy `co_occurs` is always filtered). |
+| `SORA_MEMORY_RECALL_MAX_GRAPH_FACTS` | `5` | Cap on rendered graph facts (0–50). |
+| `SORA_MEMORY_RECALL_COMMUNITY_BOOST` | `true` | Same-community RRF boost and one-neighbour expansion. |
+| `SORA_MEMORY_RECALL_MIN_SCORE` | `0.0` | Optional relevance floor for fused daily/long-term hits (0–1). |
+| `SORA_MEMORY_CONSOLIDATION_MODE` | `llm` | `llm` \| `heuristic`; the mock provider automatically uses heuristic. |
+| `SORA_MEMORY_DREAM_MODEL` | — | Optional consolidation model override; empty uses the main provider/model. |
+| `SORA_MEMORY_DREAM_MAX_ITEMS` | `12` | Max consolidated memories per day (1–100). |
+| `SORA_MEMORY_DREAM_MAX_INPUT_CHARS` | `24000` | Max transcript chars per extraction call. |
+| `SORA_MEMORY_DREAM_MAX_ITEM_CHARS` | `600` | Max length per consolidated memory. |
+| `SORA_MEMORY_DREAM_ROW_MAX_CHARS` | `4000` | Per-row truncation in the consolidation prompt. |
+| `SORA_MEMORY_DREAM_MAX_ROWS` | `200` | Max daily rows fed to the model per day. |
+| `SORA_MEMORY_DREAM_MAX_ENTITIES` | `30` | Max new entities per day. |
+| `SORA_MEMORY_DREAM_MAX_RELATIONS` | `20` | Max relations per day. |
+| `SORA_MEMORY_DREAM_MAX_INFERENCE_CANDIDATES` | `20` | Two-hop pairs sent for insight judging (0–200). |
+| `SORA_MEMORY_DREAM_MAX_INSIGHTS` | `5` | Max accepted insights per dream (0–50). |
+| `SORA_MEMORY_CONSOLIDATE_MERGE_JACCARD` | `0.65` | Near-duplicate update threshold (0.5–1.0). |
+| `SORA_MEMORY_TTL_DAYS` | `90` | Lifetime for non-durable memories and insights (durable kinds never expire); `0` disables TTL expiry. |
 | `SORA_MEMORY_AUTO_DOWNLOAD` | `true` | Download the sidecar when missing. |
 | `SORA_MEMORY_BACKUP` | `true` | Keep pre/post dream snapshots and daily backups; configuration `features.memory.backup=false` disables them. |
 | `SORA_MEMORY_DOWNLOAD_BASE_URL` | CortexDB release base URL | Where to download the sidecar from. |
@@ -1645,18 +1695,18 @@ optional rules → decay → expire → mark → post-consolidation backup → r
 | `SORA_MEMORY_REQUEST_TIMEOUT` / `SORA_MEMORY_START_TIMEOUT` | `10.0` / `20.0` | Seconds. |
 | `SORA_MEMORY_DREAM_AUTO` | `true` | Automatic nightly dreams. |
 | `SORA_MEMORY_DREAM_HOUR_UTC` | `0` | Hour of the nightly run. |
-| `SORA_MEMORY_DREAM_ROUNDS` | `2` | Consolidation rounds per memory. |
-| `SORA_MEMORY_DREAM_BUDGET` | `120` | Pipeline seconds budget. |
-| `SORA_MEMORY_DREAM_EDGE` | `0.45` | Jaccard threshold for graph edges. |
-| `SORA_MEMORY_DREAM_MERGE` | `0.92` | Jaccard threshold for merging near-duplicate memories. |
-| `SORA_MEMORY_DREAM_DECAY` / `SORA_MEMORY_DREAM_MIN_IMPORTANCE` | `0.98` / `0.05` | Importance decay and floor. |
+| `SORA_MEMORY_DREAM_BUDGET` | `120` | Pipeline seconds budget (manual rebuild is not budget-capped). |
+| `SORA_MEMORY_DREAM_DECAY` / `SORA_MEMORY_DREAM_MIN_IMPORTANCE` | `0.98` / `0.05` | Importance decay and floor (non-durable rows only). |
+| `SORA_MEMORY_DREAM_MAX_UPDATES` | `600` | Lifecycle update cap per pass (decay/expire/community). |
 | `SORA_MEMORY_BACKUP_ACTIVE` / `_DAILY` / `_WEEKLY` / `_MONTHLY` | `4` / `14` / `8` / `12` | Retention counts. |
 | `SORA_MEMORY_WAKE_MODEL`, `SORA_MEMORY_WAKE_BASE_URL`, `SORA_MEMORY_WAKE_API_KEY`, `SORA_MEMORY_WAKE_TIMEOUT` | — | Optional wake-model review of conflict-bearing dream reports. |
 
-Additional caps: `SORA_MEMORY_DREAM_MAX_MEMORIES` (500),
-`SORA_MEMORY_DREAM_MAX_MERGES` (20), `SORA_MEMORY_DREAM_MAX_CONFLICTS` (20),
-`SORA_MEMORY_DREAM_MAX_INFERENCES` (20), `SORA_MEMORY_DREAM_MAX_UPDATES` (300),
-and `SORA_MEMORY_RULES` (a JSON array of rule dicts).
+Additional caps: `SORA_MEMORY_DREAM_MAX_CONFLICTS` (20),
+`SORA_MEMORY_DREAM_MAX_MEMORIES` (500), and `SORA_MEMORY_RULES` (a JSON array
+of rule dicts). Deprecated keys are accepted for compatibility:
+`SORA_MEMORY_DREAM_ROUNDS`, `SORA_MEMORY_DREAM_MAX_INFERENCES`,
+`SORA_MEMORY_DREAM_EDGE`, `SORA_MEMORY_DREAM_MERGE`,
+`SORA_MEMORY_DREAM_MAX_MERGES`.
 
 ### Using memory
 

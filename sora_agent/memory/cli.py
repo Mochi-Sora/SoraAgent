@@ -25,6 +25,12 @@ def build_parser() -> argparse.ArgumentParser:
     dream.add_argument("--dry-run", action="store_true")
     dream.add_argument("--today", action="store_true", help="include today's daily file")
 
+    rebuild = sub.add_parser(
+        "rebuild", help="rebuild legacy verbatim memories into consolidated memory"
+    )
+    rebuild.add_argument("--dry-run", action="store_true")
+    rebuild.add_argument("--day", action="append", default=[], metavar="YYYY-MM-DD")
+
     backup = sub.add_parser("backup", help="create compressed snapshots")
     backup.add_argument("--active", action="store_true")
     backup.add_argument("--all", action="store_true")
@@ -38,10 +44,12 @@ def build_parser() -> argparse.ArgumentParser:
     recall.add_argument("query")
     recall.add_argument("--scope", default="auto", choices=["auto", "daily", "longterm"])
     recall.add_argument("--k", type=int, default=8)
+    recall.add_argument("--user", default="", help="memory principal (default: owner_id)")
 
     daily = sub.add_parser("daily-search", help="search today's verbatim memory")
     daily.add_argument("query")
     daily.add_argument("--k", type=int, default=8)
+    daily.add_argument("--user", default="", help="memory principal (default: owner_id)")
 
     sub.add_parser("download", help="download and verify the CortexDB sidecar")
     sub.add_parser("start", help="start the CortexDB sidecar")
@@ -52,9 +60,31 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _build_hook() -> MemoryHook | None:
+    """Build the memory hook with the runtime consolidator when configured."""
+
+    try:
+        from ..runtime_setup import build_identity, build_memory
+        from ..settings import load_secrets, load_settings
+
+        settings = load_settings()
+        if settings is not None:
+            hook = build_memory(
+                settings,
+                build_identity(settings),
+                load_secrets(),
+                auto_dream=False,
+            )
+            if hook is not None:
+                return hook
+    except Exception:  # noqa: BLE001 - settings are optional for sora-memory
+        return default_memory(auto_dream=False)
+    return default_memory(auto_dream=False)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    hook = default_memory(auto_dream=False)
+    hook = _build_hook()
     if hook is None:
         print("memory is disabled (SORA_MEMORY=0)", file=sys.stderr)
         return 2
@@ -67,15 +97,36 @@ def main(argv: list[str] | None = None) -> int:
             if report.get("errors"):
                 print("errors: " + json.dumps(report["errors"]), file=sys.stderr)
             return 0
+        if args.command == "rebuild":
+            days = [date.fromisoformat(item) for item in args.day]
+            report = hook.rebuild(days=days or None, dry_run=args.dry_run)
+            print(report.get("report_path", ""))
+            print(json.dumps(report.get("rebuild", {}), indent=2, sort_keys=True))
+            if report.get("errors"):
+                print("errors: " + json.dumps(report["errors"]), file=sys.stderr)
+                return 1
+            return 0
         if args.command == "backup":
             return _backup(hook, args)
         if args.command == "restore":
             return _restore(hook, args)
         if args.command == "recall":
-            print(hook.recall(args.query, scope=args.scope, k=args.k))
+            print(
+                hook.recall(
+                    args.query,
+                    scope=args.scope,
+                    k=args.k,
+                    user_id=args.user or hook.config.owner_id,
+                )
+            )
             return 0
         if args.command == "daily-search":
-            hits = hook.daily.search(args.query, k=args.k, days=7)
+            hits = hook.daily.search(
+                args.query,
+                k=args.k,
+                days=7,
+                user_ids=[args.user or hook.config.owner_id],
+            )
             for hit in hits:
                 print(
                     f"[{hit.day.isoformat()}#{hit.message_id}] {hit.role}: {hit.content}"
@@ -119,6 +170,7 @@ def _doctor(hook: MemoryHook, args: argparse.Namespace) -> int:
         print("sidecar: " + json.dumps(payload["sidecar"], sort_keys=True))
         print("daily: " + json.dumps(payload["daily"], sort_keys=True))
         print("backup: " + json.dumps(payload["backup"], sort_keys=True))
+        print("cortex: " + json.dumps(payload.get("cortex", {}), sort_keys=True))
     return 0
 
 

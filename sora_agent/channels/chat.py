@@ -226,8 +226,10 @@ class ChatHandler:
                 f"the tool name {FIND_TOOLS_NAME!r} is reserved for lazy tool discovery"
             )
         self.memory = memory
+        memory_config = getattr(memory, "config", None)
         self.memory_user_id = str(
-            getattr(getattr(memory, "config", None), "user_id", "sora")
+            getattr(memory_config, "owner_id", "")
+            or getattr(memory_config, "user_id", "sora")
             or "sora"
         )
         self.identity = None if identity is False else identity
@@ -360,7 +362,11 @@ class ChatHandler:
 
     def _principal_id(self, inbound: InboundMessage) -> str:
         sender = str(inbound.sender_id or "").strip()
-        if not sender or inbound.channel == "cli" or sender in {"local", "cli"}:
+        if (
+            not sender
+            or inbound.channel in {"cli", "desktop"}
+            or sender in {"local", "cli", "desktop"}
+        ):
             return self.memory_user_id[:200] or "sora"
         return f"{inbound.channel}:{sender}"[:200]
 

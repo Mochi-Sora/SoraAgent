@@ -13,6 +13,16 @@ import re
 from collections.abc import Iterable
 from typing import Any
 
+ENTITY_TYPES = (
+    "person",
+    "organization",
+    "place",
+    "project",
+    "tool",
+    "topic",
+    "event",
+)
+
 _IDENTIFIER_RE = re.compile(r"\b[A-Z][A-Z0-9]{1,}(?:[-_][A-Z0-9]+)+\b")
 _PROPER_RE = re.compile(
     r"\b[A-Z][a-zA-Z0-9]*(?:\s+[A-Z][a-zA-Z0-9]*){0,2}\b"
@@ -166,3 +176,151 @@ def _clean_relations(values: Any) -> list[dict[str, str]]:
         seen.add(key)
         out.append({"from": left, "to": right, "type": kind or "co_occurs"})
     return out
+
+
+# Common interjections and filler words that capitalized-token extractors and
+# weaker models mistake for named entities.  Used to validate graph entities
+# produced by the consolidation model.
+_ENTITY_STOPWORDS = frozenset(
+    (
+        "hey", "hi", "hello", "whenever", "want", "wants", "wanted",
+        "sorry", "oh", "ah", "ahh", "ahhh", "wait", "say", "tell",
+        "nice", "love", "whatever", "yeah", "yes", "no", "ok",
+        "okay", "well", "like", "still", "actually", "maybe",
+        "probably", "really", "also", "just", "one", "two", "first",
+        "second", "next", "thank", "thanks", "please", "great", "good",
+        "sure", "cool", "hmm", "lol", "lmao", "haha", "hahaha", "wow",
+        "whoa", "huh", "oof", "bruh", "yo", "ugh", "lolita", "alright",
+        "yep", "yup", "nope", "nah", "fine", "indeed", "noted",
+    )
+)
+
+
+def clean_entity_name(name: str) -> str:
+    """Collapse whitespace and strip wrapping quotes/punctuation."""
+
+    value = " ".join(str(name or "").split())
+    return value.strip(" \t\"'“”‘’.,;:!?()[]{}")
+
+
+def valid_entity_name(name: str) -> bool:
+    """Return True for a plausible named entity (not an interjection)."""
+
+    value = clean_entity_name(name)
+    if len(value) < 2 or len(value) > 60:
+        return False
+    if not any(char.isalnum() for char in value):
+        return False
+    if all(char.isdigit() for char in value):
+        return False
+    key = value.casefold()
+    if key in _STOPWORDS or key in _ENTITY_STOPWORDS:
+        return False
+    if any(marker in value for marker in _REDACTION_MARKERS):
+        return False
+    return not ("[" in value or "]" in value)
+
+
+def significant_terms(text: str) -> set[str]:
+    """Query tokens worth matching lexically: >=3 chars, not stopwords."""
+
+    tokens = re.findall(r"[a-z0-9_]{3,}", str(text or "").lower())
+    return {
+        token
+        for token in tokens
+        if token not in _STOPWORDS and token not in _ENTITY_STOPWORDS
+    }
+
+
+def graph_entity_catalog(payload: Any) -> list[dict[str, Any]]:
+    """Validate and rank entity nodes from a ``graph_list_all`` payload."""
+
+    nodes = payload.get("nodes") if isinstance(payload, dict) else None
+    if not isinstance(nodes, list):
+        return []
+    seen: set[str] = set()
+    catalog: list[dict[str, Any]] = []
+    for node in nodes:
+        if not isinstance(node, dict):
+            continue
+        node_type = str(node.get("type") or "").strip().lower()
+        if node_type == "memory":
+            continue
+        label = str(node.get("label") or node.get("content") or "").strip()
+        if not label:
+            node_id = str(node.get("id") or "")
+            if node_id.startswith("entity:"):
+                label = node_id[len("entity:") :]
+        label = clean_entity_name(label)
+        if not valid_entity_name(label):
+            continue
+        key = label.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        aliases: list[str] = []
+        raw_aliases = node.get("aliases")
+        if isinstance(raw_aliases, list):
+            for raw_alias in raw_aliases:
+                alias = clean_entity_name(str(raw_alias or ""))
+                alias_key = alias.casefold()
+                if (
+                    alias
+                    and alias_key != key
+                    and alias_key not in seen
+                    and valid_entity_name(alias)
+                ):
+                    aliases.append(alias)
+        try:
+            degree = int(node.get("degree") or 0)
+        except (TypeError, ValueError):
+            degree = 0
+        if node_type not in ENTITY_TYPES:
+            node_type = "topic"
+        catalog.append(
+            {"name": label, "type": node_type, "aliases": aliases, "degree": degree}
+        )
+    catalog.sort(key=lambda item: (-int(item["degree"]), item["name"].casefold()))
+    return catalog
+
+
+def match_entities(
+    catalog: Iterable[dict[str, Any]], query: str, limit: int = 8
+) -> list[str]:
+    """Match query words against canonical entity names and aliases."""
+
+    text = " ".join(str(query or "").lower().split())
+    if not text:
+        return []
+    words = set(re.findall(r"[a-z0-9_]{2,}", text))
+    matched: list[str] = []
+    seen: set[str] = set()
+    for entry in catalog:
+        names = [str(entry.get("name") or "")]
+        aliases = entry.get("aliases")
+        if isinstance(aliases, list):
+            names.extend(str(alias) for alias in aliases)
+        hit = False
+        for name in names:
+            key = name.casefold()
+            if len(key) < 3 or not valid_entity_name(name):
+                continue
+            if " " in key:
+                if re.search(
+                    r"(?<![a-z0-9_])" + re.escape(key) + r"(?![a-z0-9_])", text
+                ):
+                    hit = True
+                    break
+            elif key in words:
+                hit = True
+                break
+        if not hit:
+            continue
+        canonical = str(entry.get("name") or "")
+        if canonical in seen:
+            continue
+        seen.add(canonical)
+        matched.append(canonical)
+        if len(matched) >= limit:
+            break
+    return matched

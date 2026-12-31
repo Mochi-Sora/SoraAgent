@@ -45,6 +45,7 @@ class MemoryConfig:
     sidecar: bool = True
     backup: bool = True
     user_id: str = "sora"
+    owner_id: str = "sora"
 
     recall_top_k: int = 8
     recall_max_chars: int = 6000
@@ -53,6 +54,10 @@ class MemoryConfig:
     recall_fusion: str = "rrf"
     recall_cache_ttl: float = 300.0
     recall_rerank: bool = True
+    recall_graph_facts: bool = True
+    recall_max_graph_facts: int = 5
+    recall_community_boost: bool = True
+    recall_min_score: float = 0.0
 
     sidecar_version: str = "2.139.1"
     sidecar_sha256: str = ""
@@ -70,11 +75,23 @@ class MemoryConfig:
     dream_auto: bool = True
     dream_rounds: int = 2
     dream_hour_utc: int = 0
+    consolidation_mode: str = "llm"
+    dream_model: str = ""
+    dream_max_items: int = 12
+    dream_max_input_chars: int = 24000
+    dream_max_item_chars: int = 600
+    dream_row_max_chars: int = 4000
+    dream_max_rows: int = 200
+    dream_max_entities: int = 30
+    dream_max_relations: int = 20
+    dream_max_inference_candidates: int = 20
+    dream_max_insights: int = 5
     dream_max_memories: int = 500
     dream_max_merges: int = 20
     dream_max_conflicts: int = 20
+    consolidate_merge_jaccard: float = 0.65
     dream_max_inferences: int = 20
-    dream_max_updates: int = 300
+    dream_max_updates: int = 600
     dream_edge_jaccard: float = 0.45
     dream_merge_jaccard: float = 0.92
     dream_decay: float = 0.98
@@ -109,6 +126,70 @@ class MemoryConfig:
             object.__setattr__(self, "dream_rounds", 1)
         if not 0 <= self.dream_hour_utc <= 23:
             object.__setattr__(self, "dream_hour_utc", 0)
+        mode = str(self.consolidation_mode or "llm").strip().lower()
+        if mode not in {"llm", "heuristic"}:
+            mode = "llm"
+        object.__setattr__(self, "consolidation_mode", mode)
+        object.__setattr__(self, "dream_model", str(self.dream_model or "").strip())
+        object.__setattr__(
+            self, "dream_max_items", _clamp_int(self.dream_max_items, 12, 1, 100)
+        )
+        object.__setattr__(
+            self,
+            "dream_max_input_chars",
+            _clamp_int(self.dream_max_input_chars, 24000, 1000, 200000),
+        )
+        object.__setattr__(
+            self,
+            "dream_max_item_chars",
+            _clamp_int(self.dream_max_item_chars, 600, 100, 5000),
+        )
+        object.__setattr__(
+            self,
+            "dream_row_max_chars",
+            _clamp_int(self.dream_row_max_chars, 4000, 100, 50000),
+        )
+        object.__setattr__(
+            self, "dream_max_rows", _clamp_int(self.dream_max_rows, 200, 1, 5000)
+        )
+        object.__setattr__(
+            self,
+            "dream_max_entities",
+            _clamp_int(self.dream_max_entities, 30, 0, 500),
+        )
+        object.__setattr__(
+            self,
+            "dream_max_relations",
+            _clamp_int(self.dream_max_relations, 20, 0, 500),
+        )
+        object.__setattr__(
+            self,
+            "dream_max_inference_candidates",
+            _clamp_int(self.dream_max_inference_candidates, 20, 0, 200),
+        )
+        object.__setattr__(
+            self,
+            "dream_max_insights",
+            _clamp_int(self.dream_max_insights, 5, 0, 50),
+        )
+        owner = str(self.owner_id or "").strip()
+        if not owner:
+            owner = str(self.user_id or "").strip()
+        object.__setattr__(self, "owner_id", (owner or "sora")[:200])
+        object.__setattr__(
+            self,
+            "dream_max_conflicts",
+            _clamp_int(self.dream_max_conflicts, 20, 0, 500),
+        )
+        try:
+            merge_threshold = float(self.consolidate_merge_jaccard)
+        except (TypeError, ValueError):
+            merge_threshold = 0.65
+        object.__setattr__(
+            self,
+            "consolidate_merge_jaccard",
+            max(0.5, min(merge_threshold, 1.0)),
+        )
         mode = str(self.recall_retrieval_mode or "auto").strip().lower()
         if mode not in {"auto", "lexical", "graph", "ppr"}:
             mode = "auto"
@@ -132,6 +213,20 @@ class MemoryConfig:
             self, "recall_cache_ttl", max(0.0, min(float(self.recall_cache_ttl), 3600.0))
         )
         object.__setattr__(self, "recall_rerank", bool(self.recall_rerank))
+        object.__setattr__(self, "recall_graph_facts", bool(self.recall_graph_facts))
+        object.__setattr__(
+            self,
+            "recall_max_graph_facts",
+            _clamp_int(self.recall_max_graph_facts, 5, 0, 50),
+        )
+        object.__setattr__(
+            self, "recall_community_boost", bool(self.recall_community_boost)
+        )
+        try:
+            min_score = float(self.recall_min_score)
+        except (TypeError, ValueError):
+            min_score = 0.0
+        object.__setattr__(self, "recall_min_score", max(0.0, min(min_score, 1.0)))
         if self.dream_decay <= 0 or self.dream_decay > 1:
             object.__setattr__(self, "dream_decay", 0.98)
         if not 0 <= self.dream_edge_jaccard <= 1:
@@ -288,6 +383,11 @@ class MemoryConfig:
             sidecar=sidecar,
             backup=_env_bool("SORA_MEMORY_BACKUP", backup),
             user_id=os.getenv("SORA_MEMORY_USER_ID", "sora"),
+            owner_id=(
+                os.getenv("SORA_MEMORY_OWNER_ID", "").strip()
+                or os.getenv("SORA_MEMORY_USER_ID", "").strip()
+                or _pick_str(raw, "owner_id", "sora")
+            ),
             recall_top_k=_env_int(
                 "SORA_MEMORY_RECALL_TOP_K",
                 _pick_int(raw, "recall_top_k", 8),
@@ -315,6 +415,22 @@ class MemoryConfig:
             recall_rerank=_env_bool(
                 "SORA_MEMORY_RECALL_RERANK",
                 _pick_bool(raw, "recall_rerank", True),
+            ),
+            recall_graph_facts=_env_bool(
+                "SORA_MEMORY_RECALL_GRAPH_FACTS",
+                _pick_bool(raw, "recall_graph_facts", True),
+            ),
+            recall_max_graph_facts=_env_int(
+                "SORA_MEMORY_RECALL_MAX_GRAPH_FACTS",
+                _pick_int(raw, "recall_max_graph_facts", 5),
+            ),
+            recall_community_boost=_env_bool(
+                "SORA_MEMORY_RECALL_COMMUNITY_BOOST",
+                _pick_bool(raw, "recall_community_boost", True),
+            ),
+            recall_min_score=_env_float(
+                "SORA_MEMORY_RECALL_MIN_SCORE",
+                _pick_float(raw, "recall_min_score", 0.0),
             ),
             sidecar_version=os.getenv(
                 "SORA_MEMORY_SIDECAR_VERSION",
@@ -346,11 +462,58 @@ class MemoryConfig:
                 "SORA_MEMORY_DREAM_HOUR_UTC",
                 _pick_int(raw, "dream_hour_utc", 0),
             ),
+            consolidation_mode=os.getenv(
+                "SORA_MEMORY_CONSOLIDATION_MODE",
+                _pick_str(raw, "consolidation_mode", "llm"),
+            ),
+            dream_model=os.getenv(
+                "SORA_MEMORY_DREAM_MODEL", _pick_str(raw, "dream_model", "")
+            ),
+            dream_max_items=_env_int(
+                "SORA_MEMORY_DREAM_MAX_ITEMS",
+                _pick_int(raw, "dream_max_items", 12),
+            ),
+            dream_max_input_chars=_env_int(
+                "SORA_MEMORY_DREAM_MAX_INPUT_CHARS",
+                _pick_int(raw, "dream_max_input_chars", 24000),
+            ),
+            dream_max_item_chars=_env_int(
+                "SORA_MEMORY_DREAM_MAX_ITEM_CHARS",
+                _pick_int(raw, "dream_max_item_chars", 600),
+            ),
+            dream_row_max_chars=_env_int(
+                "SORA_MEMORY_DREAM_ROW_MAX_CHARS",
+                _pick_int(raw, "dream_row_max_chars", 4000),
+            ),
+            dream_max_rows=_env_int(
+                "SORA_MEMORY_DREAM_MAX_ROWS",
+                _pick_int(raw, "dream_max_rows", 200),
+            ),
+            dream_max_entities=_env_int(
+                "SORA_MEMORY_DREAM_MAX_ENTITIES",
+                _pick_int(raw, "dream_max_entities", 30),
+            ),
+            dream_max_relations=_env_int(
+                "SORA_MEMORY_DREAM_MAX_RELATIONS",
+                _pick_int(raw, "dream_max_relations", 20),
+            ),
+            dream_max_inference_candidates=_env_int(
+                "SORA_MEMORY_DREAM_MAX_INFERENCE_CANDIDATES",
+                _pick_int(raw, "dream_max_inference_candidates", 20),
+            ),
+            dream_max_insights=_env_int(
+                "SORA_MEMORY_DREAM_MAX_INSIGHTS",
+                _pick_int(raw, "dream_max_insights", 5),
+            ),
             dream_max_memories=_env_int("SORA_MEMORY_DREAM_MAX_MEMORIES", 500),
             dream_max_merges=_env_int("SORA_MEMORY_DREAM_MAX_MERGES", 20),
             dream_max_conflicts=_env_int("SORA_MEMORY_DREAM_MAX_CONFLICTS", 20),
+            consolidate_merge_jaccard=_env_float(
+                "SORA_MEMORY_CONSOLIDATE_MERGE_JACCARD",
+                _pick_float(raw, "consolidate_merge_jaccard", 0.65),
+            ),
             dream_max_inferences=_env_int("SORA_MEMORY_DREAM_MAX_INFERENCES", 20),
-            dream_max_updates=_env_int("SORA_MEMORY_DREAM_MAX_UPDATES", 300),
+            dream_max_updates=_env_int("SORA_MEMORY_DREAM_MAX_UPDATES", 600),
             dream_edge_jaccard=_env_float("SORA_MEMORY_DREAM_EDGE", 0.45),
             dream_merge_jaccard=_env_float("SORA_MEMORY_DREAM_MERGE", 0.92),
             dream_decay=_env_float("SORA_MEMORY_DREAM_DECAY", 0.98),
@@ -405,3 +568,11 @@ def _pick_float(raw: Mapping[str, Any], key: str, default: float) -> float:
 def _pick_str(raw: Mapping[str, Any], key: str, default: str) -> str:
     value = raw.get(key)
     return default if value is None or value == "" else str(value)
+
+
+def _clamp_int(value: Any, default: int, minimum: int, maximum: int) -> int:
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        number = default
+    return max(minimum, min(maximum, number))

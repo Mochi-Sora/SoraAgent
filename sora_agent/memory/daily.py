@@ -234,12 +234,16 @@ class DailyStore:
         k: int = 8,
         days: int = 2,
         session_ids: Sequence[str] | None = None,
+        user_ids: Sequence[str] | None = None,
     ) -> list[DailyHit]:
         tokens = [token for token in _tokens(query) if token not in _STOPWORDS][:16]
         if not tokens:
             return []
         scope = tuple(
             str(item) for item in (session_ids or ()) if str(item).strip()
+        )
+        principals = tuple(
+            str(item) for item in (user_ids or ()) if str(item).strip()
         )
         limit = max(1, min(int(k), 50))
         today = self.day_for()
@@ -261,7 +265,7 @@ class DailyStore:
             with ThreadPoolExecutor(max_workers=min(4, len(existing))) as pool:
                 results = pool.map(
                     lambda day: self._search_day(
-                        day, tokens, limit, scope, expressions
+                        day, tokens, limit, scope, expressions, principals
                     ),
                     existing,
                 )
@@ -270,7 +274,9 @@ class DailyStore:
         else:
             for day in existing:
                 hits.extend(
-                    self._search_day(day, tokens, limit, scope, expressions)
+                    self._search_day(
+                        day, tokens, limit, scope, expressions, principals
+                    )
                 )
         hits.sort(key=lambda hit: hit.score, reverse=True)
         return hits[:limit]
@@ -282,13 +288,14 @@ class DailyStore:
         limit: int,
         session_ids: Sequence[str] = (),
         expressions: Sequence[str] = (),
+        user_ids: Sequence[str] = (),
     ) -> list[DailyHit]:
         path = self.path_for(day)
         with self._open(path) as conn:
             if self.use_fts and self._has_fts(conn):
                 if all(token.isascii() for token in tokens):
                     hits = self._search_fts(
-                        conn, day, limit, session_ids, expressions
+                        conn, day, limit, session_ids, expressions, user_ids=user_ids
                     )
                 elif (
                     all(len(token) >= 3 for token in tokens)
@@ -301,12 +308,15 @@ class DailyStore:
                         session_ids,
                         expressions,
                         table="messages_fts_tri",
+                        user_ids=user_ids,
                     )
                 else:
                     hits = []
                 if hits:
                     return hits
-            return self._search_like(conn, day, tokens, limit, session_ids)
+            return self._search_like(
+                conn, day, tokens, limit, session_ids, user_ids=user_ids
+            )
 
     def _search_fts(
         self,
@@ -316,6 +326,7 @@ class DailyStore:
         session_ids: Sequence[str] = (),
         expressions: Sequence[str] = (),
         table: str = "messages_fts",
+        user_ids: Sequence[str] = (),
     ) -> list[DailyHit]:
         for expr in expressions:
             try:
@@ -325,6 +336,10 @@ class DailyStore:
                     marks = ",".join("?" for _ in session_ids)
                     scoped = f" AND m.session_id IN ({marks})"
                     params.extend(session_ids)
+                if user_ids:
+                    marks = ",".join("?" for _ in user_ids)
+                    scoped += f" AND m.user_id IN ({marks})"
+                    params.extend(user_ids)
                 params.append(limit)
                 rows = conn.execute(
                     f"""
@@ -360,6 +375,7 @@ class DailyStore:
         tokens: Sequence[str],
         limit: int,
         session_ids: Sequence[str] = (),
+        user_ids: Sequence[str] = (),
     ) -> list[DailyHit]:
         clauses = "(" + " OR ".join("lower(content) LIKE ?" for _ in tokens) + ")"
         params: list[Any] = ["%" + token.lower() + "%" for token in tokens]
@@ -367,6 +383,10 @@ class DailyStore:
             marks = ",".join("?" for _ in session_ids)
             clauses += f" AND session_id IN ({marks})"
             params.extend(session_ids)
+        if user_ids:
+            marks = ",".join("?" for _ in user_ids)
+            clauses += f" AND user_id IN ({marks})"
+            params.extend(user_ids)
         params.append(limit)
         rows = conn.execute(
             f"""
@@ -396,6 +416,18 @@ class DailyStore:
             )
             for row in rows
         ]
+
+    def principals(self) -> list[str]:
+        """Return the distinct principals that wrote daily rows."""
+
+        found: set[str] = set()
+        for day in self.all_days():
+            with self._open(self.path_for(day)) as conn:
+                for row in conn.execute(
+                    "SELECT DISTINCT user_id FROM messages WHERE user_id <> ''"
+                ):
+                    found.add(str(row[0]))
+        return sorted(found)
 
     def pending_days(self, now: datetime | None = None) -> list[date]:
         today = self.day_for(now)

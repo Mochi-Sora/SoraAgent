@@ -490,7 +490,37 @@ def build_memory(
         auto_dream=config.dream_auto if auto_dream is None else auto_dream,
         tool_result_budget=settings.limits.max_tool_result_chars,
         wake=wake_gate,
+        consolidator=build_consolidator(settings, secrets, config),
     )
+
+
+def build_consolidator(
+    settings: Settings,
+    secrets: Mapping[str, str],
+    config: Any,
+) -> Any:
+    """Build the dream consolidator: the main provider or the heuristic."""
+    from .memory.consolidate_llm import (
+        HeuristicConsolidator,
+        ProviderConsolidator,
+    )
+
+    if str(getattr(config, "consolidation_mode", "llm")).lower() != "llm":
+        return HeuristicConsolidator(config)
+    kind = provider_kind(settings)
+    if kind in {"mock", "demo"}:
+        return HeuristicConsolidator(config)
+    try:
+        provider = build_provider(
+            settings,
+            secrets,
+            model=getattr(config, "dream_model", "") or None,
+        )
+    except Exception:  # noqa: BLE001 - heuristic fallback keeps dream working
+        return HeuristicConsolidator(config)
+    if provider is None:
+        return HeuristicConsolidator(config)
+    return ProviderConsolidator(provider, config)
 
 
 def build_file_understander(
@@ -691,6 +721,9 @@ def build_scheduled_runner(
             registry.add(memory.tool())
         except Exception as exc:  # noqa: BLE001 - memory is optional
             log.warning("scheduled memory tool unavailable: %s", exc)
+    owner_id = str(
+        getattr(getattr(memory, "config", None), "owner_id", "") or ""
+    )
     return ScheduledRunner(
         provider,
         registry,
@@ -703,4 +736,5 @@ def build_scheduled_runner(
         deliver=deliver,
         provider_retries=settings.limits.provider_retries,
         tool_timeout=settings.limits.tool_timeout,
+        user_id=owner_id,
     )

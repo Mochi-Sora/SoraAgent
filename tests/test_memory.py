@@ -19,11 +19,26 @@ from sora_agent.clock import strip_clock
 from sora_agent.memory.backup import BackupError, BackupManager
 from sora_agent.memory.client import CortexDBClient, CortexDBError
 from sora_agent.memory.config import MemoryConfig
+from sora_agent.memory.consolidate_llm import (
+    ConsolidationResult,
+    EntityCandidate,
+    InsightCandidate,
+    InsightResult,
+    MemoryCandidate,
+    RelationCandidate,
+    memory_id_for,
+)
 from sora_agent.memory.daily import DailyStore
+from sora_agent.memory.dedupe import classify_match, is_durable_kind
 from sora_agent.memory.dream import DreamRunner
 from sora_agent.memory.entities import extract_entities, graph_hints
 from sora_agent.memory.hook import MemoryHook
 from sora_agent.memory.louvain import louvain_communities
+from sora_agent.memory.rebuild import (
+    classify_legacy,
+    cleanup_legacy_graph,
+    transcript_rows,
+)
 from sora_agent.memory.recall import MemoryRecallService
 from sora_agent.memory.scheduler import DreamScheduler, next_dream_at
 from sora_agent.memory.sidecar import SidecarError, SidecarManager
@@ -91,6 +106,34 @@ class FakeBackend:
         return {"swept": 0}
 
 
+class StubConsolidator:
+    """Deterministic consolidator for dream tests."""
+
+    def __init__(
+        self,
+        result: ConsolidationResult | None = None,
+        error: Exception | None = None,
+        insights: InsightResult | None = None,
+    ) -> None:
+        self.result = result or ConsolidationResult()
+        self.error = error
+        self.insights = insights
+        self.calls: list[tuple[Any, list[Any], list[Any]]] = []
+        self.insight_calls: list[list[Any]] = []
+
+    def __call__(self, day: Any, turns: Any, known_entities: Any = ()) -> ConsolidationResult:
+        self.calls.append((day, list(turns), list(known_entities)))
+        if self.error is not None:
+            raise self.error
+        return self.result
+
+    def judge_insights(
+        self, candidates: Any, known_entities: Any = ()
+    ) -> InsightResult:
+        self.insight_calls.append([dict(item) for item in candidates])
+        return self.insights or InsightResult()
+
+
 def config_for(root: Path, **kwargs: Any) -> MemoryConfig:
     values = {"root": root, "auto_download": False, "dream_auto": False}
     values.update(kwargs)
@@ -120,6 +163,55 @@ def test_config_defaults_and_env(tmp_path: Path, monkeypatch) -> None:
     assert loaded.dream_auto is False
     assert loaded.dream_hour_utc == 5
     assert loaded.recall_retrieval_mode == "graph"
+    assert config.consolidation_mode == "llm"
+    assert config.dream_model == ""
+    assert config.dream_max_items == 12
+    assert config.dream_max_input_chars == 24000
+    assert config.dream_max_item_chars == 600
+    assert config.dream_row_max_chars == 4000
+    assert config.dream_max_rows == 200
+    assert config.dream_max_entities == 30
+    assert config.dream_max_relations == 20
+    assert config.dream_max_inference_candidates == 20
+    assert config.dream_max_insights == 5
+    assert config.consolidate_merge_jaccard == 0.65
+    assert config.owner_id == "sora"
+    assert config.recall_graph_facts is True
+    assert config.recall_max_graph_facts == 5
+    assert config.recall_community_boost is True
+    assert config.recall_min_score == 0.0
+    monkeypatch.setenv("SORA_MEMORY_CONSOLIDATION_MODE", "heuristic")
+    monkeypatch.setenv("SORA_MEMORY_DREAM_MODEL", "gpt-5.6-luna")
+    monkeypatch.setenv("SORA_MEMORY_DREAM_MAX_ITEMS", "5")
+    monkeypatch.setenv("SORA_MEMORY_CONSOLIDATE_MERGE_JACCARD", "0.8")
+    tuned = MemoryConfig.from_env()
+    assert tuned.consolidation_mode == "heuristic"
+    assert tuned.dream_model == "gpt-5.6-luna"
+    assert tuned.dream_max_items == 5
+    assert tuned.consolidate_merge_jaccard == 0.8
+    assert (
+        MemoryConfig(root=tmp_path, consolidate_merge_jaccard=0.1).consolidate_merge_jaccard
+        == 0.5
+    )
+    monkeypatch.delenv("SORA_MEMORY_CONSOLIDATE_MERGE_JACCARD")
+    assert (
+        MemoryConfig.from_settings({"consolidate_merge_jaccard": 0.75}).consolidate_merge_jaccard
+        == 0.75
+    )
+    monkeypatch.setenv("SORA_MEMORY_OWNER_ID", "marco")
+    assert MemoryConfig.from_env().owner_id == "marco"
+    assert MemoryConfig.from_settings({"owner_id": "ignored"}).owner_id == "marco"
+    monkeypatch.delenv("SORA_MEMORY_OWNER_ID")
+    monkeypatch.setenv("SORA_MEMORY_USER_ID", "legacy-owner")
+    assert MemoryConfig.from_env().owner_id == "legacy-owner"
+    monkeypatch.delenv("SORA_MEMORY_USER_ID")
+    assert (
+        MemoryConfig.from_settings({"owner_id": "custom"}).owner_id == "custom"
+    )
+    assert (
+        MemoryConfig(root=tmp_path, consolidation_mode="bogus").consolidation_mode
+        == "llm"
+    )
 
 
 def test_config_clamps_invalid_dream_hour(tmp_path: Path) -> None:
@@ -538,11 +630,14 @@ class _GraphBackend(FakeBackend):
         return super().save_memory(payload)
 
     def call_tool(self, name: str, payload: dict[str, Any]) -> dict[str, Any]:
-        assert name == "extract_conversation"
-        return {
-            "entities": ["Alice", "Apollo"],
-            "relations": [{"from": "Alice", "to": "Apollo", "type": "co_occurs"}],
-        }
+        if name == "extract_conversation":
+            return {
+                "entities": ["Alice", "Apollo"],
+                "relations": [{"from": "Alice", "to": "Apollo", "type": "co_occurs"}],
+            }
+        if name == "graph_list_all":
+            return {"nodes": [], "edges": []}
+        raise AssertionError(name)
 
     def recall(self, query: str, top_k: int = 8, **options: Any) -> dict[str, Any]:
         self.options = dict(options)
@@ -562,40 +657,175 @@ def test_graph_hints_fall_back_without_cortexdb_tools() -> None:
     assert relations == []
 
 
-def test_dream_attaches_graph_entities_to_active_memories(tmp_path: Path) -> None:
+
+def test_dream_saves_consolidated_memory_with_typed_graph(tmp_path: Path) -> None:
     moment = datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC)
     config = config_for(tmp_path)
     config.ensure_directories()
     daily = DailyStore(config.daily_dir, clock=lambda: moment)
-    daily.append("user", "Alice deployed Apollo.")
-    backend = _GraphBackend()
-
-    report = DreamRunner(config, daily, backend, clock=lambda: moment).run(
-        include_today=True
+    daily.append(
+        "user",
+        "Alice is deploying Apollo to the Kubernetes cluster on Friday.",
+        ts=datetime(2026, 10, 26, 12, tzinfo=UTC),
     )
+    result = ConsolidationResult(
+        memories=[
+            MemoryCandidate(
+                kind="decision",
+                content="Alice is deploying Apollo to Kubernetes on Friday.",
+                importance=0.8,
+                observed_at="2026-10-26T12:00:00+00:00",
+                source_ids=[1],
+                entities=["Alice", "Apollo", "Kubernetes"],
+                relations=[
+                    RelationCandidate(
+                        source="Alice", target="Apollo", type="deploys", confidence=0.9
+                    )
+                ],
+            )
+        ],
+        entities=[
+            EntityCandidate(name="Alice", type="person"),
+            EntityCandidate(name="Apollo", type="project"),
+            EntityCandidate(name="Kubernetes", type="tool"),
+        ],
+        relations=[
+            RelationCandidate(
+                source="Alice", target="Apollo", type="deploys", confidence=0.9
+            )
+        ],
+    )
+    stub = StubConsolidator(result)
+    backend = _GraphBackend()
+    report = DreamRunner(
+        config, daily, backend, consolidator=stub, clock=lambda: moment
+    ).run(include_today=True)
 
     assert report["errors"] == []
-    saved = [
-        payload
-        for payload in backend.saved_payloads
-        if str(payload.get("memory_id", "")).startswith("daily:")
+    assert len(backend.saved_payloads) == 1
+    saved = backend.saved_payloads[0]
+    assert saved["metadata"]["sora_kind"] == "consolidated"
+    assert saved["metadata"]["kind"] == "decision"
+    assert saved["entities"] == [
+        {"name": "Alice", "type": "person"},
+        {"name": "Apollo", "type": "project"},
+        {"name": "Kubernetes", "type": "tool"},
     ]
-    assert len(saved) == 1
-    assert saved[0]["entities"] == [
-        {"name": "Alice", "type": "entity"},
-        {"name": "Apollo", "type": "entity"},
+    assert saved["relations"] == [
+        {"from": "Alice", "to": "Apollo", "type": "deploys"}
     ]
-    assert saved[0]["relations"] == [
-        {"from": "Alice", "to": "Apollo", "type": "co_occurs"}
-    ]
+    assert daily.count(moment.date()) == 0
 
+def test_dream_passes_known_entities_from_graph_to_consolidator(
+    tmp_path: Path,
+) -> None:
+    class GraphBackend(FakeBackend):
+        def __init__(self) -> None:
+            super().__init__()
+            self.tools: list[str] = []
+
+        def call_tool(self, name: str, payload: dict[str, Any]) -> dict[str, Any]:
+            self.tools.append(name)
+            if name == "graph_list_all":
+                return {
+                    "nodes": [
+                        {
+                            "id": "entity:unbc",
+                            "label": "UNBC",
+                            "type": "organization",
+                            "degree": 4,
+                        },
+                        {
+                            "id": "entity:hey",
+                            "label": "Hey",
+                            "type": "topic",
+                            "degree": 9,
+                        },
+                        {
+                            "id": "memory:mem:x",
+                            "label": "Some memory",
+                            "type": "memory",
+                            "degree": 1,
+                        },
+                    ],
+                    "edges": [],
+                }
+            raise AssertionError(name)
+
+    day = datetime(2026, 10, 26, 23, tzinfo=UTC)
+    config, daily, _ = _dream_setup(tmp_path, day)
+    daily.append(
+        "user",
+        "I am considering UNBC for a computer science degree.",
+        ts=day,
+    )
+    backend = GraphBackend()
+    stub = StubConsolidator(
+        ConsolidationResult(
+            memories=[
+                MemoryCandidate(
+                    kind="fact",
+                    content="The user is considering UNBC.",
+                    importance=0.7,
+                    source_ids=[1],
+                )
+            ]
+        )
+    )
+    report = DreamRunner(
+        config,
+        daily,
+        backend,
+        consolidator=stub,
+        clock=lambda: datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC),
+    ).run()
+
+    assert report["errors"] == []
+    assert backend.tools and set(backend.tools) == {"graph_list_all"}
+    assert stub.calls[0][2] == [{"name": "UNBC", "type": "organization"}]
 
 def test_recall_passes_graph_hints_to_cortexdb(tmp_path: Path) -> None:
+    class HintBackend(FakeBackend):
+        def __init__(self) -> None:
+            super().__init__()
+            self.options: dict[str, Any] = {}
+
+        def call_tool(self, name: str, payload: dict[str, Any]) -> dict[str, Any]:
+            assert name == "graph_list_all"
+            return {
+                "nodes": [
+                    {
+                        "id": "entity:alice",
+                        "label": "Alice",
+                        "type": "person",
+                        "degree": 3,
+                    },
+                    {
+                        "id": "entity:apollo",
+                        "label": "Apollo",
+                        "type": "project",
+                        "degree": 2,
+                        "aliases": ["Apollo Mission"],
+                    },
+                    {
+                        "id": "entity:kubernetes",
+                        "label": "Kubernetes",
+                        "type": "tool",
+                        "degree": 1,
+                    },
+                ],
+                "edges": [],
+            }
+
+        def recall(self, query: str, top_k: int = 8, **options: Any) -> dict[str, Any]:
+            self.options = dict(options)
+            return {"memories": []}
+
     daily = DailyStore(tmp_path)
-    backend = _GraphBackend()
+    backend = HintBackend()
     service = MemoryRecallService(daily, lambda: backend, retrieval_mode="auto")
 
-    service.recall("What did Alice deploy?")
+    service.recall("What did Alice deploy to Apollo?")
 
     assert backend.options["retrieval_mode"] == "auto"
     assert backend.options["disable_graph"] is False
@@ -731,20 +961,53 @@ def _dream_setup(tmp_path: Path, now: datetime) -> tuple:
     return config, daily, backend
 
 
-def test_dream_transfers_marks_and_deletes_daily(tmp_path: Path) -> None:
+
+def test_dream_consolidates_and_deletes_daily(tmp_path: Path) -> None:
     day = datetime(2026, 10, 26, 23, tzinfo=UTC)
     config, daily, backend = _dream_setup(tmp_path, day)
-    daily.append("user", "Please deploy the release on Friday.")
-    daily.append("assistant", "Understood, Friday it is.")
+    daily.append(
+        "user", "Please deploy the release to production on Friday morning.", ts=day
+    )
+    daily.append(
+        "assistant",
+        "Understood, the production deploy is scheduled for Friday.",
+        ts=day,
+    )
     now = datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC)
-    runner = DreamRunner(config, daily, backend, clock=lambda: now)
+    stub = StubConsolidator(
+        ConsolidationResult(
+            memories=[
+                MemoryCandidate(
+                    kind="task",
+                    content="Deploy the release to production on Friday morning.",
+                    importance=0.6,
+                    observed_at=day.isoformat(),
+                    source_ids=[1, 2],
+                )
+            ]
+        )
+    )
+    runner = DreamRunner(config, daily, backend, consolidator=stub, clock=lambda: now)
     report = runner.run()
+
     assert report["errors"] == []
-    assert len(backend.memories) == 2
+    assert len(backend.memories) == 1
+    record = next(iter(backend.memories.values()))
+    metadata = record["metadata"]
+    assert metadata["sora_kind"] == "consolidated"
+    assert metadata["kind"] == "task"
+    assert metadata["source_days"] == [day.date().isoformat()]
+    assert metadata["observed_at"] == day.isoformat()
+    assert metadata["dream_run_id"] == report["run_id"]
+    assert "dream_round" not in metadata
     assert daily.count(day.date()) == 0
-    for record in backend.memories.values():
-        assert record["metadata"]["dream_round"] == 1
-        assert record["metadata"]["dream_due"] == "2026-10-28T00:00:00+00:00"
+    entry = report["consolidated_days"][0]
+    assert entry["items"] == 1
+    assert entry["saved"] == 1
+    assert entry["updated"] == 0
+    assert entry["deleted"] is True
+    assert len(stub.calls) == 1
+    assert [turn.id for turn in stub.calls[0][1]] == [1, 2]
     assert (config.backup_dir / "latest.json").exists()
     phases = {
         action.get("phase")
@@ -753,45 +1016,65 @@ def test_dream_transfers_marks_and_deletes_daily(tmp_path: Path) -> None:
     }
     assert {"pre_consolidation", "post_consolidation"} <= phases
     assert report["report_path"]
-    second = DreamRunner(
-        config,
-        daily,
-        backend,
-        clock=lambda: datetime(2026, 10, 28, 0, 0, 1, tzinfo=UTC),
-    )
+
+    second = DreamRunner(config, daily, backend, consolidator=stub, clock=lambda: now)
     second_report = second.run()
     assert second_report["errors"] == []
-    for record in backend.memories.values():
-        assert record["metadata"]["dream_round"] == 2
-        assert record["metadata"]["dream_due"] is None
+    assert len(backend.memories) == 1
+    assert not any(
+        action.get("op") in {"save", "update"} for action in second_report["actions"]
+    )
+    assert len(stub.calls) == 1
 
 
-def test_dream_keeps_daily_when_transfer_fails(tmp_path: Path) -> None:
+def test_dream_keeps_daily_when_save_fails(tmp_path: Path) -> None:
     day = datetime(2026, 10, 26, 23, tzinfo=UTC)
     config, daily, backend = _dream_setup(tmp_path, day)
-    daily.append("user", "Remember this.")
+    daily.append(
+        "user",
+        "Please remember that the production launch is on Friday.",
+        ts=day,
+    )
     backend.fail_save = True
+    stub = StubConsolidator(
+        ConsolidationResult(
+            memories=[
+                MemoryCandidate(
+                    kind="fact",
+                    content="The production launch is on Friday.",
+                    importance=0.6,
+                    source_ids=[1],
+                )
+            ]
+        )
+    )
     runner = DreamRunner(
         config,
         daily,
         backend,
+        consolidator=stub,
         clock=lambda: datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC),
     )
     report = runner.run()
+
     assert daily.path_for(day.date()).exists()
     assert report["errors"]
-    assert report["transferred_days"][0]["messages"] == 0
-    assert report["transferred_days"][0]["failed"] == 1
+    entry = report["consolidated_days"][0]
+    assert entry["failed"] is True
+    assert entry["saved"] == 0
+    assert entry["deleted"] is False
     assert daily.count(day.date()) == 1
 
 
-def test_dream_keeps_messages_appended_during_transfer(
+def test_dream_keeps_messages_appended_during_consolidation(
     tmp_path: Path,
 ) -> None:
     day = datetime(2026, 10, 26, 23, tzinfo=UTC)
-    config, daily, backend = _dream_setup(tmp_path, day)
-    daily.append("user", "First message.")
-    daily.append("assistant", "Second message.")
+    config, daily, _ = _dream_setup(tmp_path, day)
+    daily.append("user", "The production deploy happens on Friday morning.", ts=day)
+    daily.append(
+        "assistant", "Noted: the production deploy is Friday morning.", ts=day
+    )
 
     class AppendingBackend(FakeBackend):
         def __init__(self) -> None:
@@ -802,14 +1085,31 @@ def test_dream_keeps_messages_appended_during_transfer(
             result = super().save_memory(payload)
             if not self.appended:
                 self.appended = True
-                daily.append("user", "Arrived during transfer.", ts=day)
+                daily.append(
+                    "user",
+                    "A new message arrived while the dream was running.",
+                    ts=day,
+                )
             return result
 
     backend = AppendingBackend()
+    stub = StubConsolidator(
+        ConsolidationResult(
+            memories=[
+                MemoryCandidate(
+                    kind="task",
+                    content="The production deploy happens on Friday morning.",
+                    importance=0.6,
+                    source_ids=[1, 2],
+                )
+            ]
+        )
+    )
     runner = DreamRunner(
         config,
         daily,
         backend,
+        consolidator=stub,
         clock=lambda: datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC),
     )
 
@@ -818,39 +1118,56 @@ def test_dream_keeps_messages_appended_during_transfer(
     assert report["errors"] == []
     remaining = daily.read_day(day.date())
     assert len(remaining) == 1
-    assert remaining[0]["content"] == "Arrived during transfer."
-    assert report["transferred_days"][0]["messages"] == 2
+    assert "arrived while" in remaining[0]["content"]
+    assert report["consolidated_days"][0]["messages"] == 2
+    assert report["consolidated_days"][0]["saved"] == 1
 
 
-def test_dream_retry_is_idempotent_after_a_partial_run(
-    tmp_path: Path,
-) -> None:
+def test_dream_is_idempotent_after_a_partial_run(tmp_path: Path) -> None:
     day = datetime(2026, 10, 26, 23, tzinfo=UTC)
     config, daily, backend = _dream_setup(tmp_path, day)
-    daily.append("user", "Remember this.")
-    messages = daily.read_day(day.date())
-    memory_id = "daily:{}:{}".format(day.date().isoformat(), messages[0]["id"])
-    # Simulate a crash after the transfer but before the row deletion.
+    daily.append(
+        "user",
+        "Please remember that the production launch is on Friday.",
+        ts=day,
+    )
+    content = "The production launch is on Friday."
     backend.save_memory(
         {
-            "memory_id": memory_id,
-            "content": "Remember this.",
-            "metadata": {},
+            "memory_id": memory_id_for(content),
+            "content": content,
+            "importance": 0.6,
+            "metadata": {
+                "sora_kind": "consolidated",
+                "kind": "fact",
+                "source_days": ["2026-10-26"],
+            },
         }
     )
-    runner = DreamRunner(
+    stub = StubConsolidator(
+        ConsolidationResult(
+            memories=[
+                MemoryCandidate(
+                    kind="fact",
+                    content=content,
+                    importance=0.6,
+                    source_ids=[1],
+                )
+            ]
+        )
+    )
+    report = DreamRunner(
         config,
         daily,
         backend,
+        consolidator=stub,
         clock=lambda: datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC),
-    )
-
-    report = runner.run()
+    ).run()
 
     assert report["errors"] == []
     assert len(backend.memories) == 1
+    assert report["consolidated_days"][0]["updated"] == 1
     assert daily.count(day.date()) == 0
-
 
 def test_daily_store_rebuilds_fts_for_legacy_rows(tmp_path: Path) -> None:
     day = date(2026, 10, 26)
@@ -890,39 +1207,60 @@ def test_daily_store_searches_non_ascii_text(tmp_path: Path) -> None:
     assert "月曜日" in hits[0].content
 
 
-def test_dream_creates_merge_and_conflict_records(tmp_path: Path) -> None:
-    now = datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC)
-    config, daily, backend = _dream_setup(tmp_path, now)
-    for memory_id, content in (
-        ("a", "The release date is 2026-11-01 and the owner is Alice."),
-        ("b", "The release date is 2026-11-01 and the owner is Alice."),
-        ("c", "The release date is 2026-12-01 and the owner is Alice."),
-    ):
-        backend.save_memory(
-            {
-                "memory_id": memory_id,
-                "content": content,
-                "importance": 0.5,
-                "metadata": {"sora_kind": "verbatim", "dream_round": 0},
-            }
-        )
-    report = DreamRunner(config, daily, backend, clock=lambda: now).run()
-    operations = {action["op"] for action in report["actions"]}
-    assert "merge" in operations
-    assert "conflict" in operations
-    assert report["wake_requested"] is True
-    assert report["conflicts"]
-    durable = {
-        record["metadata"].get("sora_kind")
-        for record in backend.memories.values()
-        if record["metadata"].get("durable")
-    }
-    assert {"merged", "conflict"} <= durable
-    assert not any(
-        record["metadata"].get("sora_kind") == "inferred_link"
-        for record in backend.memories.values()
-    )
 
+def test_dream_updates_existing_exact_memory_instead_of_duplicating(
+    tmp_path: Path,
+) -> None:
+    now = datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC)
+    day = datetime(2026, 10, 26, 23, tzinfo=UTC)
+    config, daily, _ = _dream_setup(tmp_path, day)
+    daily.append(
+        "user",
+        "The production deploy happens on Friday morning.",
+        ts=day,
+    )
+    content = "The production deploy happens on Friday morning."
+    backend = FakeBackend()
+    backend.save_memory(
+        {
+            "memory_id": memory_id_for(content),
+            "content": content,
+            "importance": 0.4,
+            "metadata": {
+                "sora_kind": "consolidated",
+                "kind": "fact",
+                "source_days": ["2026-10-25"],
+                "observed_at": "2026-10-25T09:00:00+00:00",
+            },
+        }
+    )
+    stub = StubConsolidator(
+        ConsolidationResult(
+            memories=[
+                MemoryCandidate(
+                    kind="task",
+                    content=content,
+                    importance=0.7,
+                    observed_at=day.isoformat(),
+                    source_ids=[1],
+                )
+            ]
+        )
+    )
+    report = DreamRunner(
+        config, daily, backend, consolidator=stub, clock=lambda: now
+    ).run()
+
+    assert report["errors"] == []
+    assert len(backend.memories) == 1
+    record = next(iter(backend.memories.values()))
+    assert record["importance"] == 0.7
+    assert record["metadata"]["source_days"] == ["2026-10-25", "2026-10-26"]
+    assert record["metadata"]["observed_at"] == "2026-10-25T09:00:00+00:00"
+    entry = report["consolidated_days"][0]
+    assert entry["updated"] == 1
+    assert entry["saved"] == 0
+    assert any(action["op"] == "update" for action in report["actions"])
 
 def test_dream_removes_stale_artifacts_from_prior_runs(tmp_path: Path) -> None:
     now = datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC)
@@ -939,7 +1277,7 @@ def test_dream_removes_stale_artifacts_from_prior_runs(tmp_path: Path) -> None:
     report = DreamRunner(config, daily, backend, clock=lambda: now).run()
 
     assert "dream:link:stale" not in backend.memories
-    assert "dream:link:stale" in report["artifacts_removed"]
+    assert report["rebuild"]["orphans"] == 1
     assert report["errors"] == []
 
 
@@ -948,18 +1286,58 @@ def test_dream_dry_run_plans_cleanup_without_deleting(tmp_path: Path) -> None:
     config, daily, backend = _dream_setup(tmp_path, now)
     backend.save_memory(
         {
-            "memory_id": "dream:merge:stale",
-            "content": "stale merge",
+            "memory_id": "dream:link:stale",
+            "content": "stale inferred link",
             "importance": 0.4,
-            "metadata": {"sora_kind": "merged", "dream_round": 2},
+            "metadata": {"sora_kind": "inferred_link", "dream_round": 2},
         }
     )
 
     report = DreamRunner(config, daily, backend, clock=lambda: now).run(dry_run=True)
 
-    assert "dream:merge:stale" in backend.memories
+    assert "dream:link:stale" in backend.memories
     assert report["artifacts_cleanup"]["removed"] == 0
     assert report["artifacts_cleanup"]["planned"] >= 1
+
+
+def test_dream_dry_run_plans_consolidation_without_writes(
+    tmp_path: Path,
+) -> None:
+    day = datetime(2026, 10, 26, 23, tzinfo=UTC)
+    config, daily, backend = _dream_setup(tmp_path, day)
+    daily.append(
+        "user",
+        "Please remember that the production launch is on Friday.",
+        ts=day,
+    )
+    stub = StubConsolidator(
+        ConsolidationResult(
+            memories=[
+                MemoryCandidate(
+                    kind="fact",
+                    content="The production launch is on Friday.",
+                    importance=0.6,
+                    source_ids=[1],
+                )
+            ]
+        )
+    )
+    report = DreamRunner(
+        config,
+        daily,
+        backend,
+        consolidator=stub,
+        clock=lambda: datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC),
+    ).run(dry_run=True)
+
+    assert report["errors"] == []
+    assert backend.memories == {}
+    assert daily.count(day.date()) == 1
+    entry = report["consolidated_days"][0]
+    assert entry["saved"] == 0
+    assert entry["deleted"] is False
+    assert entry["planned"][0]["kind"] == "fact"
+    assert entry["planned"][0]["content"] == "The production launch is on Friday."
 
 
 def test_tool_schema_supports_deferred_annotations() -> None:
@@ -1411,143 +1789,182 @@ class _StrictCortexBackend(FakeBackend):
         return super().save_memory(payload)
 
 
-def test_dream_uses_cortexdb_ttl_seconds_and_never_sends_expires_at(
+
+def test_dream_consolidated_payload_uses_ttl_seconds_and_never_expires_at(
     tmp_path: Path,
 ) -> None:
     now = datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC)
     config, daily, _ = _dream_setup(tmp_path, now)
     backend = _StrictCortexBackend()
-    for memory_id, content in (
-        ("a", "The release date is 2026-11-01 and the owner is Alice."),
-        ("b", "The release date is 2026-11-01 and the owner is Alice."),
-        ("c", "The release date is 2026-12-01 and the owner is Alice."),
-    ):
-        backend.save_memory(
-            {
-                "memory_id": memory_id,
-                "content": content,
-                "importance": 0.5,
-                "metadata": {"sora_kind": "verbatim", "dream_round": 0},
-            }
-        )
     daily.append(
         "user",
         "Remember the ORCHID launch on 2026-12-03.",
         ts=datetime(2026, 10, 26, 23, tzinfo=UTC),
     )
+    stub = StubConsolidator(
+        ConsolidationResult(
+            memories=[
+                MemoryCandidate(
+                    kind="event",
+                    content="The ORCHID launch is on 2026-12-03.",
+                    importance=0.7,
+                    source_ids=[1],
+                )
+            ]
+        )
+    )
     report = DreamRunner(
-        config, daily, backend, clock=lambda: now
+        config, daily, backend, consolidator=stub, clock=lambda: now
     ).run()
 
     assert report["errors"] == []
-    assert report["transferred_days"][0]["messages"] == 1
-    transferred = next(
-        payload
-        for payload in backend.saved
-        if str(payload["memory_id"]).startswith("daily:")
-    )
-    assert "expires_at" not in transferred
-    assert transferred["ttl_seconds"] > 0
-    assert transferred["metadata"]["sora_expires_at"]
-    merged = next(
-        payload
-        for payload in backend.saved
-        if payload["metadata"].get("sora_kind") == "merged"
-    )
-    assert "expires_at" not in merged
-    assert merged["ttl_seconds"] == config.ttl_days * 86400
-    conflict = next(
-        payload
-        for payload in backend.saved
-        if payload["metadata"].get("sora_kind") == "conflict"
-    )
-    assert "expires_at" not in conflict
-    assert conflict["ttl_seconds"] == config.ttl_days * 86400
+    assert report["consolidated_days"][0]["saved"] == 1
+    saved = backend.saved[0]
+    assert "expires_at" not in saved
+    assert saved["ttl_seconds"] > 0
+    assert saved["metadata"]["sora_expires_at"]
+    assert saved["metadata"]["sora_kind"] == "consolidated"
 
 
-def test_dream_transfers_specialist_daily_with_provenance(tmp_path: Path) -> None:
+def test_dream_consolidates_specialist_daily_with_provenance(
+    tmp_path: Path,
+) -> None:
     day = datetime(2026, 10, 26, 23, tzinfo=UTC)
     config, daily, backend = _dream_setup(tmp_path, day)
     specialist_dir = tmp_path / "delegations" / "research" / "workspace" / "daily"
     specialist = DailyStore(specialist_dir, session_id="specialist:research")
-    specialist.append("assistant", "Specialist note for tomorrow.", ts=day)
+    specialist.append(
+        "assistant",
+        "The research specialist completed the literature review on Monday.",
+        ts=day,
+    )
     source = SpecialistSource(
         "research", specialist, specialist_dir, "Research Analyst"
     )
     now = datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC)
+    stub = StubConsolidator(
+        ConsolidationResult(
+            memories=[
+                MemoryCandidate(
+                    kind="event",
+                    content="The research specialist completed the literature review on Monday.",
+                    importance=0.5,
+                    source_ids=[1],
+                )
+            ]
+        )
+    )
     report = DreamRunner(
-        config, daily, backend, clock=lambda: now, specialists=[source]
+        config,
+        daily,
+        backend,
+        consolidator=stub,
+        clock=lambda: now,
+        specialists=[source],
     ).run()
 
     assert report["errors"] == []
-    assert report["transferred_days"][0]["source"] == "specialist:research"
-    memory_id = f"specialist:research:daily:{day.date().isoformat()}:1"
-    record = backend.memories[memory_id]
+    entry = report["consolidated_days"][0]
+    assert entry["source"] == "specialist:research"
+    record = next(iter(backend.memories.values()))
     assert record["metadata"]["source"] == "specialist"
     assert record["metadata"]["specialist_id"] == "research"
     assert record["metadata"]["specialist_name"] == "Research Analyst"
-    assert record["metadata"]["dream_round"] == 1
     assert specialist.count(day.date()) == 0
     backup_dir = config.specialist_backup_dir / "research"
     assert backup_dir.exists()
     assert (backup_dir / "latest.json").exists()
 
 
-def test_dream_forgets_a_row_after_the_final_retry(tmp_path: Path) -> None:
+def test_dream_keeps_daily_rows_after_repeated_failures(tmp_path: Path) -> None:
     day = datetime(2026, 10, 26, 23, tzinfo=UTC)
     config, daily, backend = _dream_setup(tmp_path, day)
-    daily.append("user", "Remember this.")
+    daily.append(
+        "user",
+        "Please remember that the production launch is on Friday.",
+        ts=day,
+    )
     backend.fail_save = True
-    runner = DreamRunner(
+    stub = StubConsolidator(
+        ConsolidationResult(
+            memories=[
+                MemoryCandidate(
+                    kind="fact",
+                    content="The production launch is on Friday.",
+                    importance=0.6,
+                    source_ids=[1],
+                )
+            ]
+        )
+    )
+    first = DreamRunner(
         config,
         daily,
         backend,
+        consolidator=stub,
         clock=lambda: datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC),
-    )
-    first = runner.run()
-    assert first["transferred_days"][0]["failed"] == 1
-    assert daily.count(day.date()) == 1
+    ).run()
     second = DreamRunner(
         config,
         daily,
         backend,
+        consolidator=stub,
         clock=lambda: datetime(2026, 10, 28, 0, 0, 1, tzinfo=UTC),
     ).run()
-    assert second["forgotten"]
-    assert daily.count(day.date()) == 0
+
+    assert first["errors"] and second["errors"]
+    assert first["consolidated_days"][0]["failed"] is True
+    assert second["consolidated_days"][0]["failed"] is True
+    assert daily.count(day.date()) == 1
 
 
-def test_dream_never_forgets_a_row_after_a_validation_error(
+def test_dream_keeps_daily_rows_when_backend_rejects_payload(
     tmp_path: Path,
 ) -> None:
     day = datetime(2026, 10, 26, 23, tzinfo=UTC)
     config, daily, _ = _dream_setup(tmp_path, day)
-    daily.append("user", "Remember this.")
+    daily.append(
+        "user",
+        "Please remember that the production launch is on Friday.",
+        ts=day,
+    )
 
     class RejectingBackend(FakeBackend):
         def save_memory(self, payload: dict[str, Any]) -> dict[str, Any]:
             raise CortexDBError(400, 'json: unknown field "expires_at"')
 
     backend = RejectingBackend()
+    stub = StubConsolidator(
+        ConsolidationResult(
+            memories=[
+                MemoryCandidate(
+                    kind="fact",
+                    content="The production launch is on Friday.",
+                    importance=0.6,
+                    source_ids=[1],
+                )
+            ]
+        )
+    )
     first = DreamRunner(
         config,
         daily,
         backend,
+        consolidator=stub,
         clock=lambda: datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC),
     ).run()
     second = DreamRunner(
         config,
         daily,
         backend,
+        consolidator=stub,
         clock=lambda: datetime(2026, 10, 28, 0, 0, 1, tzinfo=UTC),
     ).run()
 
-    assert first["failed_transfers"][0]["attempts"] == 1
-    assert second["forgotten"] == []
-    assert second["failed_transfers"][0]["attempts"] == 2
-    assert second["errors"]
+    assert first["errors"] and second["errors"]
+    assert first["consolidated_days"][0]["failed"] is True
+    assert second["consolidated_days"][0]["failed"] is True
     assert daily.count(day.date()) == 1
-
 
 def test_daily_only_consolidation_dedupes_and_archives(tmp_path: Path) -> None:
     from sora_agent.memory.consolidate import DailyConsolidator
@@ -1789,30 +2206,29 @@ def test_memory_hook_uses_the_inbound_principal(tmp_path: Path) -> None:
     assert row["user_id"] == "telegram:alice"
 
 
-def test_dream_transfer_uses_the_daily_user_id(tmp_path: Path) -> None:
+
+def test_dream_consolidation_uses_the_daily_user_principal(
+    tmp_path: Path,
+) -> None:
     config = config_for(tmp_path)
     daily = DailyStore(config.daily_dir)
     daily.append(
         "user",
-        "Alice likes tea.",
+        "Alice likes green tea on Friday afternoons.",
         session_id="telegram:alice",
         user_id="telegram:alice",
     )
-    backend = FakeBackend()
+    backend = _GraphBackend()
     runner = DreamRunner(config, daily, backend)
-    payload, error = runner._payload_for(
-        daily,
-        "main",
-        "",
-        datetime.now(UTC).date(),
-        daily.read_day(datetime.now(UTC).date())[0],
-        "2026-11-18T00:00:00+00:00",
-        False,
-    )
-    assert error == ""
-    assert payload is not None
-    assert payload["user_id"] == "telegram:alice"
+    report = runner.run(include_today=True)
 
+    assert report["errors"] == []
+    assert len(backend.saved_payloads) == 1
+    saved = backend.saved_payloads[0]
+    assert saved["user_id"] == "telegram:alice"
+    assert saved["metadata"]["sora_kind"] == "consolidated"
+    assert saved["metadata"]["kind"] == "note"
+    assert report["consolidated_days"][0]["user_id"] == "telegram:alice"
 
 def test_longterm_recall_passes_the_principal_to_the_backend(tmp_path: Path) -> None:
     class CaptureBackend(FakeBackend):
@@ -1841,7 +2257,8 @@ def test_decay_progresses_beyond_the_old_threshold(tmp_path: Path) -> None:
             "content": "A completed memory from an earlier dream.",
             "importance": 0.5,
             "metadata": {
-                "sora_kind": "verbatim",
+                "sora_kind": "consolidated",
+                "kind": "note",
                 "dream_round": 2,
                 "last_decay": "2026-10-26T00:00:00+00:00",
             },
@@ -1938,7 +2355,11 @@ def test_dream_decay_rotates_when_updates_are_capped(tmp_path: Path) -> None:
                 "memory_id": memory_id,
                 "content": f"Memory {memory_id}",
                 "importance": 0.5,
-                "metadata": {"sora_kind": "verbatim", "dream_round": 2},
+                "metadata": {
+                    "sora_kind": "consolidated",
+                    "kind": "note",
+                    "dream_round": 2,
+                },
             }
         )
 
@@ -1948,41 +2369,6 @@ def test_dream_decay_rotates_when_updates_are_capped(tmp_path: Path) -> None:
     later = datetime(2026, 10, 28, 0, 0, 1, tzinfo=UTC)
     DreamRunner(config, daily, backend, clock=lambda: later).run()
     assert backend.memories["c"]["importance"] == 0.49
-
-
-def test_dream_mark_rotates_when_updates_are_capped(tmp_path: Path) -> None:
-    now = datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC)
-    base_config, daily, _ = _dream_setup(tmp_path, now)
-    config = MemoryConfig(
-        root=base_config.root,
-        auto_download=False,
-        dream_auto=False,
-        dream_max_updates=2,
-        dream_rounds=3,
-    )
-    backend = FakeBackend()
-    for memory_id in ("a", "b", "c"):
-        backend.save_memory(
-            {
-                "memory_id": memory_id,
-                "content": f"Memory {memory_id}",
-                "importance": 0.5,
-                "metadata": {
-                    "sora_kind": "verbatim",
-                    "dream_round": 1,
-                    "dream_due": "2026-10-26T00:00:00+00:00",
-                },
-            }
-        )
-
-    DreamRunner(config, daily, backend, clock=lambda: now).run()
-    assert backend.memories["a"]["metadata"]["dream_round"] == 2
-    assert backend.memories["b"]["metadata"]["dream_round"] == 2
-    assert backend.memories["c"]["metadata"]["dream_round"] == 1
-
-    later = datetime(2026, 10, 28, 0, 0, 1, tzinfo=UTC)
-    DreamRunner(config, daily, backend, clock=lambda: later).run()
-    assert backend.memories["c"]["metadata"]["dream_round"] == 2
 
 
 def test_dream_succeeds_without_zstd_support(tmp_path: Path, monkeypatch) -> None:
@@ -2231,32 +2617,1247 @@ def test_cortexdb_client_caches_health_probes() -> None:
         thread.join(timeout=2)
 
 
-def test_dream_merges_near_duplicate_memories(tmp_path: Path) -> None:
+def test_dedupe_classify_match_detects_duplicates_and_conflicts() -> None:
+    assert (
+        classify_match(
+            "The ORCHID launch is on 2026-12-03.",
+            "The ORCHID launch is on 2026-12-03 at noon.",
+        )
+        == "duplicate"
+    )
+    assert (
+        classify_match(
+            "The ORCHID launch is on 2026-12-03.",
+            "The ORCHID launch is on 2026-12-05.",
+        )
+        == "conflict"
+    )
+    assert (
+        classify_match(
+            "The ORCHID launch is on Friday.",
+            "The ORCHID launch is on Monday.",
+        )
+        == "conflict"
+    )
+    assert classify_match("Marco likes tea.", "Marco works on Apollo.") is None
+    assert is_durable_kind("preference") is True
+    assert is_durable_kind("decision") is True
+    assert is_durable_kind("fact") is True
+    assert is_durable_kind("event") is False
+    assert is_durable_kind("task") is False
+    assert is_durable_kind("note") is False
+
+
+def test_dream_durable_kinds_never_expire_or_decay(tmp_path: Path) -> None:
+    day = datetime(2026, 10, 26, 23, tzinfo=UTC)
     now = datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC)
-    config = config_for(tmp_path, dream_merge_jaccard=0.85)
+    config, daily, _ = _dream_setup(tmp_path, day)
+
+    class CaptureBackend(FakeBackend):
+        def __init__(self) -> None:
+            super().__init__()
+            self.saved_payloads: list[dict[str, Any]] = []
+
+        def save_memory(self, payload: dict[str, Any]) -> dict[str, Any]:
+            self.saved_payloads.append(dict(payload))
+            return super().save_memory(payload)
+
+    backend = CaptureBackend()
+    daily.append(
+        "user",
+        "I prefer dark mode and the ORCHID launch is on 2026-12-03.",
+        ts=day,
+    )
+    stub = StubConsolidator(
+        ConsolidationResult(
+            memories=[
+                MemoryCandidate(
+                    kind="preference",
+                    content="Marco prefers dark mode.",
+                    importance=0.7,
+                    source_ids=[1],
+                ),
+                MemoryCandidate(
+                    kind="event",
+                    content="The ORCHID launch is on 2026-12-03.",
+                    importance=0.7,
+                    source_ids=[1],
+                ),
+            ]
+        )
+    )
+    report = DreamRunner(
+        config, daily, backend, consolidator=stub, clock=lambda: now
+    ).run()
+
+    assert report["errors"] == []
+    durable_payload = next(
+        payload
+        for payload in backend.saved_payloads
+        if "dark mode" in payload["content"]
+    )
+    transient_payload = next(
+        payload
+        for payload in backend.saved_payloads
+        if "ORCHID" in payload["content"]
+    )
+    assert durable_payload["metadata"]["durable"] is True
+    assert "sora_expires_at" not in durable_payload["metadata"]
+    assert "ttl_seconds" not in durable_payload
+    assert transient_payload["metadata"].get("durable") is None
+    assert transient_payload["metadata"]["sora_expires_at"]
+    assert transient_payload["ttl_seconds"] > 0
+
+    later = datetime(2027, 6, 1, 0, 0, 1, tzinfo=UTC)
+    second = DreamRunner(
+        config, daily, backend, consolidator=stub, clock=lambda: later
+    ).run()
+
+    assert second["errors"] == []
+    remaining = list(backend.memories.values())
+    assert len(remaining) == 1
+    assert "dark mode" in remaining[0]["content"]
+    assert remaining[0]["importance"] == 0.7
+
+
+def test_dream_across_days_merges_into_one_memory(tmp_path: Path) -> None:
+    day1 = datetime(2026, 10, 25, 23, tzinfo=UTC)
+    day2 = datetime(2026, 10, 26, 23, tzinfo=UTC)
+    now = datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC)
+    config = config_for(tmp_path)
     config.ensure_directories()
-    daily = DailyStore(config.daily_dir, clock=lambda: now)
+    conn = sqlite3.connect(str(config.db_path))
+    conn.execute("CREATE TABLE seed(x)")
+    conn.commit()
+    conn.close()
+    daily = DailyStore(config.daily_dir, clock=lambda: day2)
+    daily.append("user", "The ORCHID launch is on 2026-12-03.", ts=day1)
+    daily.append(
+        "user", "The ORCHID launch is on 2026-12-03 at noon.", ts=day2
+    )
+
+    class DayConsolidator:
+        def __call__(self, day, turns, known_entities=()):
+            if day == day1.date():
+                return ConsolidationResult(
+                    memories=[
+                        MemoryCandidate(
+                            kind="event",
+                            content="The ORCHID launch is on 2026-12-03.",
+                            importance=0.5,
+                            observed_at=day1.isoformat(),
+                            source_ids=[1],
+                        )
+                    ]
+                )
+            return ConsolidationResult(
+                memories=[
+                    MemoryCandidate(
+                        kind="event",
+                        content="The ORCHID launch is on 2026-12-03 at noon.",
+                        importance=0.7,
+                        observed_at=day2.isoformat(),
+                        source_ids=[1],
+                    )
+                ]
+            )
+
     backend = FakeBackend()
-    first = (
-        "The Apollo release deploys to Kubernetes in the production cluster "
-        "every Friday at noon UTC."
+    report = DreamRunner(
+        config, daily, backend, consolidator=DayConsolidator(), clock=lambda: now
+    ).run()
+
+    assert report["errors"] == []
+    assert len(backend.memories) == 1
+    record = next(iter(backend.memories.values()))
+    assert record["content"] == "The ORCHID launch is on 2026-12-03 at noon."
+    assert record["importance"] == 0.7
+    assert record["metadata"]["source_days"] == ["2026-10-25", "2026-10-26"]
+    assert record["metadata"]["observed_at"] == day1.isoformat()
+    assert len(report["consolidated_days"]) == 2
+
+
+def test_dream_near_duplicate_updates_existing_instead_of_inserting(
+    tmp_path: Path,
+) -> None:
+    day = datetime(2026, 10, 26, 23, tzinfo=UTC)
+    now = datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC)
+    config, daily, _ = _dream_setup(tmp_path, day)
+    daily.append(
+        "user", "The ORCHID launch is on 2026-12-03 at noon.", ts=day
     )
-    second = (
-        "The Apollo release deploys to Kubernetes in the production cluster "
-        "each Friday at noon UTC."
+    old_content = "The ORCHID launch is on 2026-12-03."
+    new_content = "The ORCHID launch is on 2026-12-03 at noon."
+    backend = FakeBackend()
+    backend.save_memory(
+        {
+            "memory_id": memory_id_for(old_content),
+            "content": old_content,
+            "importance": 0.4,
+            "metadata": {
+                "sora_kind": "consolidated",
+                "kind": "event",
+                "source_days": ["2026-10-25"],
+                "entities": ["ORCHID"],
+            },
+        }
     )
-    for memory_id, content in (("a", first), ("b", second)):
+    stub = StubConsolidator(
+        ConsolidationResult(
+            memories=[
+                MemoryCandidate(
+                    kind="event",
+                    content=new_content,
+                    importance=0.7,
+                    source_ids=[1],
+                    entities=["ORCHID"],
+                )
+            ],
+            entities=[EntityCandidate(name="ORCHID", type="event")],
+        )
+    )
+    report = DreamRunner(
+        config, daily, backend, consolidator=stub, clock=lambda: now
+    ).run()
+
+    assert report["errors"] == []
+    assert len(backend.memories) == 1
+    record = next(iter(backend.memories.values()))
+    assert record["content"] == new_content
+    assert record["importance"] == 0.7
+    assert record["metadata"]["source_days"] == ["2026-10-25", "2026-10-26"]
+    entry = report["consolidated_days"][0]
+    assert entry["saved"] == 0
+    assert entry["updated"] == 1
+    assert any(
+        action["op"] == "update" and action.get("match") == "near"
+        for action in report["actions"]
+    )
+
+
+def test_dream_near_duplicate_prefers_backend_search(tmp_path: Path) -> None:
+    day = datetime(2026, 10, 26, 23, tzinfo=UTC)
+    now = datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC)
+    config, daily, _ = _dream_setup(tmp_path, day)
+    old_content = "The ORCHID launch is on 2026-12-03."
+    new_content = "The ORCHID launch is on 2026-12-03 at noon."
+    old_id = memory_id_for(old_content)
+
+    class SearchBackend(FakeBackend):
+        def __init__(self) -> None:
+            super().__init__()
+            self.searches: list[tuple[str, int, dict[str, Any]]] = []
+
+        def search_memory(
+            self, query: str, top_k: int = 8, **options: Any
+        ) -> dict[str, Any]:
+            self.searches.append((query, top_k, dict(options)))
+            return {
+                "results": [
+                    {
+                        "memory": {
+                            "id": old_id,
+                            "content": old_content,
+                            "user_id": "sora",
+                            "importance": 0.4,
+                            "metadata": {
+                                "sora_kind": "consolidated",
+                                "kind": "event",
+                            },
+                        },
+                        "score": 0.9,
+                    }
+                ]
+            }
+
+    backend = SearchBackend()
+    backend.save_memory(
+        {
+            "memory_id": old_id,
+            "content": old_content,
+            "importance": 0.4,
+            "user_id": "sora",
+            "metadata": {"sora_kind": "consolidated", "kind": "event"},
+        }
+    )
+    daily.append("user", new_content, ts=day)
+    stub = StubConsolidator(
+        ConsolidationResult(
+            memories=[
+                MemoryCandidate(
+                    kind="event",
+                    content=new_content,
+                    importance=0.7,
+                    source_ids=[1],
+                )
+            ]
+        )
+    )
+    report = DreamRunner(
+        config, daily, backend, consolidator=stub, clock=lambda: now
+    ).run()
+
+    assert report["errors"] == []
+    assert backend.searches == [
+        (
+            new_content,
+            5,
+            {
+                "user_id": "sora",
+                "scope": "user",
+                "retrieval_mode": "lexical",
+            },
+        )
+    ]
+    assert len(backend.memories) == 1
+    record = backend.memories[old_id]
+    assert record["content"] == new_content
+    assert record["importance"] == 0.7
+
+
+def test_dream_merges_near_duplicate_candidates_in_one_batch(
+    tmp_path: Path,
+) -> None:
+    day = datetime(2026, 10, 26, 23, tzinfo=UTC)
+    now = datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC)
+    config, daily, backend = _dream_setup(tmp_path, day)
+    daily.append(
+        "user", "The production deploy happens on Friday morning sharp.", ts=day
+    )
+    stub = StubConsolidator(
+        ConsolidationResult(
+            memories=[
+                MemoryCandidate(
+                    kind="task",
+                    content="The production deploy happens on Friday morning.",
+                    importance=0.5,
+                    source_ids=[1],
+                ),
+                MemoryCandidate(
+                    kind="task",
+                    content="The production deploy happens on Friday morning sharp.",
+                    importance=0.7,
+                    source_ids=[1],
+                ),
+            ]
+        )
+    )
+    report = DreamRunner(
+        config, daily, backend, consolidator=stub, clock=lambda: now
+    ).run()
+
+    assert report["errors"] == []
+    assert len(backend.memories) == 1
+    entry = report["consolidated_days"][0]
+    assert entry["items"] == 1
+    assert entry["saved"] == 1
+    record = next(iter(backend.memories.values()))
+    assert record["content"] == (
+        "The production deploy happens on Friday morning sharp."
+    )
+    assert record["importance"] == 0.7
+
+
+def test_dream_conflict_supersedes_old_memory_and_requests_wake(
+    tmp_path: Path,
+) -> None:
+    day = datetime(2026, 10, 26, 23, tzinfo=UTC)
+    now = datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC)
+    config, daily, _ = _dream_setup(tmp_path, day)
+    daily.append("user", "Actually the ORCHID launch moved to 2026-12-05.", ts=day)
+    old_content = "The ORCHID launch is on 2026-12-03."
+    new_content = "The ORCHID launch is on 2026-12-05."
+    old_id = memory_id_for(old_content)
+    backend = FakeBackend()
+    backend.save_memory(
+        {
+            "memory_id": old_id,
+            "content": old_content,
+            "importance": 0.6,
+            "user_id": "sora",
+            "metadata": {
+                "sora_kind": "consolidated",
+                "kind": "event",
+                "source_days": ["2026-10-25"],
+            },
+        }
+    )
+    stub = StubConsolidator(
+        ConsolidationResult(
+            memories=[
+                MemoryCandidate(
+                    kind="event",
+                    content=new_content,
+                    importance=0.7,
+                    observed_at=day.isoformat(),
+                    source_ids=[1],
+                )
+            ]
+        )
+    )
+    report = DreamRunner(
+        config, daily, backend, consolidator=stub, clock=lambda: now
+    ).run()
+
+    assert report["errors"] == []
+    assert old_id not in backend.memories
+    assert memory_id_for(new_content) in backend.memories
+    conflict = next(
+        record
+        for record in backend.memories.values()
+        if record["id"].startswith("dream:conflict:")
+    )
+    assert conflict["importance"] == 0.8
+    assert conflict["metadata"]["durable"] is True
+    assert conflict["metadata"]["wake_requested"] is True
+    assert conflict["metadata"]["conflict"]["existing_id"] == old_id
+    assert conflict["metadata"]["conflict"]["candidate_content"] == new_content
+    assert "2026-12-03" in conflict["content"]
+    assert "2026-12-05" in conflict["content"]
+    assert len(report["conflicts"]) == 1
+    assert report["conflicts"][0]["superseded_id"] == old_id
+    assert report["wake_requested"] is True
+    assert report["consolidated_days"][0]["conflicts"] == 1
+    assert any(
+        action["op"] == "supersede" and action["memory_id"] == old_id
+        for action in report["actions"]
+    )
+    assert len(backend.memories) == 2
+
+
+def test_dream_conflict_cap_skips_supersede(tmp_path: Path) -> None:
+    day = datetime(2026, 10, 26, 23, tzinfo=UTC)
+    now = datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC)
+    config = config_for(tmp_path, dream_max_conflicts=0)
+    config.ensure_directories()
+    conn = sqlite3.connect(str(config.db_path))
+    conn.execute("CREATE TABLE seed(x)")
+    conn.commit()
+    conn.close()
+    daily = DailyStore(config.daily_dir, clock=lambda: day)
+    daily.append("user", "Actually the ORCHID launch moved to 2026-12-05.", ts=day)
+    old_content = "The ORCHID launch is on 2026-12-03."
+    new_content = "The ORCHID launch is on 2026-12-05."
+    old_id = memory_id_for(old_content)
+    backend = FakeBackend()
+    backend.save_memory(
+        {
+            "memory_id": old_id,
+            "content": old_content,
+            "importance": 0.6,
+            "metadata": {
+                "sora_kind": "consolidated",
+                "kind": "event",
+                "source_days": ["2026-10-25"],
+            },
+        }
+    )
+    stub = StubConsolidator(
+        ConsolidationResult(
+            memories=[
+                MemoryCandidate(
+                    kind="event",
+                    content=new_content,
+                    importance=0.7,
+                    source_ids=[1],
+                )
+            ]
+        )
+    )
+    report = DreamRunner(
+        config, daily, backend, consolidator=stub, clock=lambda: now
+    ).run()
+
+    assert report["errors"] == []
+    assert "dream_max_conflicts" in report["caps_hit"]
+    assert old_id in backend.memories
+    assert memory_id_for(new_content) not in backend.memories
+    assert report["consolidated_days"][0]["skipped"] == 1
+    assert report["wake_requested"] is False
+    assert report["conflicts"] == []
+
+
+def test_recall_format_renders_provenance_tags() -> None:
+    from sora_agent.memory.recall import RecallItem
+
+    moment = datetime(2026, 10, 20, 9, tzinfo=UTC)
+    items = [
+        RecallItem(
+            "longterm",
+            "mem:1",
+            "UNBC is in Prince George.",
+            0.5,
+            timestamp=moment,
+            kind="fact",
+        ),
+        RecallItem(
+            "longterm",
+            "mem:2",
+            "Marco may prefer UNBC.",
+            0.4,
+            timestamp=moment,
+            kind="insight",
+            inferred=True,
+        ),
+    ]
+    text = MemoryRecallService.format(items)
+    assert "[fact · 2026-10-20]" in text
+    assert "[insight · inferred]" in text
+
+
+def test_dream_labels_communities_and_saves_judged_insights(
+    tmp_path: Path,
+) -> None:
+    now = datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC)
+    config, daily, _ = _dream_setup(tmp_path, now)
+
+    class GraphInsightBackend(FakeBackend):
+        def call_tool(self, name: str, payload: dict[str, Any]) -> dict[str, Any]:
+            if name != "graph_list_all":
+                raise AssertionError(name)
+            edges: list[dict[str, Any]] = []
+            for memory_id, entities in {
+                "m1": ["alpha", "beta"],
+                "m2": ["gamma", "delta"],
+                "m3": ["alpha", "gamma"],
+                "m4": ["beta", "delta"],
+            }.items():
+                for entity in entities:
+                    edges.append(
+                        {
+                            "from": f"memory:{memory_id}",
+                            "to": f"entity:{entity}",
+                            "type": "mentions",
+                        }
+                    )
+            return {"nodes": [], "edges": edges}
+
+    backend = GraphInsightBackend()
+    records = [
+        ("m1", ["Alpha", "Beta"]),
+        ("m2", ["Gamma", "Delta"]),
+        ("m3", ["Alpha", "Gamma"]),
+        ("m4", ["Beta", "Delta"]),
+    ]
+    for memory_id, entities in records:
         backend.save_memory(
             {
                 "memory_id": memory_id,
-                "content": content,
-                "importance": 0.5,
-                "metadata": {"sora_kind": "verbatim", "dream_round": 0},
+                "content": f"Memory {memory_id} about {', '.join(entities)}.",
+                "importance": 0.6,
+                "user_id": "sora",
+                "metadata": {
+                    "sora_kind": "consolidated",
+                    "kind": "fact",
+                    "durable": True,
+                    "entities": entities,
+                    "source_days": ["2026-10-25"],
+                    "observed_at": "2026-10-25T10:00:00+00:00",
+                },
             }
         )
+    insight = InsightResult(
+        insights=[
+            InsightCandidate(
+                content="Alpha and Delta connect through two memories.",
+                source_ids=["m1", "m2"],
+                entity_names=["Alpha", "Hey"],
+                confidence=0.8,
+            )
+        ]
+    )
+    stub = StubConsolidator(insights=insight)
+    report = DreamRunner(
+        config, daily, backend, consolidator=stub, clock=lambda: now
+    ).run()
 
-    report = DreamRunner(config, daily, backend, clock=lambda: now).run()
+    assert report["errors"] == []
+    assert report["communities"]
+    community = report["communities"][0]
+    assert sorted(community["members"]) == ["m1", "m2", "m3", "m4"]
+    assert "Alpha" in community["entities"]
+    labels = {
+        backend.memories[memory_id]["metadata"].get("dream_community")
+        for memory_id, _entities in records
+    }
+    assert labels == {community["label"]}
+    assert stub.insight_calls
+    candidate_ids = {
+        tuple(memory["id"] for memory in candidate["memories"])
+        for candidate in stub.insight_calls[0]
+    }
+    assert ("m1", "m2") in candidate_ids
+    assert ("m3", "m4") in candidate_ids
 
-    merges = [action for action in report["actions"] if action["op"] == "merge"]
-    assert len(merges) == 1
-    assert merges[0]["sources"] == ["a", "b"]
+    insight_id = memory_id_for("Alpha and Delta connect through two memories.")
+    saved = backend.memories[insight_id]
+    assert saved["metadata"]["kind"] == "insight"
+    assert saved["metadata"]["origin"] == "inference"
+    assert saved["metadata"]["confidence"] == 0.8
+    assert saved["metadata"]["source_ids"] == ["m1", "m2"]
+    assert saved["metadata"]["entities"] == ["Alpha"]
+    assert "durable" not in saved["metadata"]
+    assert saved["metadata"]["sora_expires_at"]
+    assert saved["importance"] == 0.66
+    assert len(report["inferences"]) == 1
+    assert any(action["op"] == "insight" for action in report["actions"])
+
+
+def test_recall_canonical_entity_hints_match_aliases(tmp_path: Path) -> None:
+    class Backend(FakeBackend):
+        def __init__(self) -> None:
+            super().__init__()
+            self.options: dict[str, Any] = {}
+
+        def call_tool(self, name: str, payload: dict[str, Any]) -> dict[str, Any]:
+            assert name == "graph_list_all"
+            return {
+                "nodes": [
+                    {
+                        "id": "entity:unbc",
+                        "label": "UNBC",
+                        "type": "organization",
+                        "degree": 3,
+                        "aliases": ["University of Northern British Columbia"],
+                    },
+                    {
+                        "id": "entity:hey",
+                        "label": "Hey",
+                        "type": "topic",
+                        "degree": 9,
+                    },
+                ],
+                "edges": [],
+            }
+
+        def recall(self, query: str, top_k: int = 8, **options: Any) -> dict[str, Any]:
+            self.options = dict(options)
+            return {"memories": []}
+
+    daily = DailyStore(tmp_path)
+    alias_backend = Backend()
+    service = MemoryRecallService(
+        daily, lambda: alias_backend, retrieval_mode="auto"
+    )
+    service.recall("Tell me about the University of Northern British Columbia")
+    assert alias_backend.options["entity_names"] == ["UNBC"]
+
+    stopword_backend = Backend()
+    other = MemoryRecallService(
+        daily, lambda: stopword_backend, retrieval_mode="auto"
+    )
+    other.recall("hey what is up")
+    assert "entity_names" not in stopword_backend.options
+
+
+def test_recall_filters_co_occurs_and_caps_graph_facts(tmp_path: Path) -> None:
+    class Backend(FakeBackend):
+        def recall(self, query: str, top_k: int = 8, **options: Any) -> dict[str, Any]:
+            facts: list[dict[str, Any]] = [
+                {"subject": "Hey", "predicate": "co_occurs", "object": "Whenever"}
+            ]
+            for index in range(8):
+                facts.append(
+                    {
+                        "subject": "Alice",
+                        "predicate": "works_on",
+                        "object": f"Apollo {index}",
+                    }
+                )
+            facts.append(
+                {"subject": "Alice", "predicate": "works_on", "object": "Apollo 0"}
+            )
+            return {
+                "memories": [
+                    {
+                        "memory": {
+                            "id": "m1",
+                            "content": "Alice works on Apollo.",
+                        },
+                        "score": 0.9,
+                    }
+                ],
+                "graph_facts": facts,
+            }
+
+    daily = DailyStore(tmp_path)
+    service = MemoryRecallService(
+        daily, lambda: Backend(), retrieval_mode="auto", max_graph_facts=5
+    )
+    items, _note = service.collect("Alice Apollo", scope="longterm", k=20)
+    graph_items = [item for item in items if item.source == "graph"]
+    assert len(graph_items) == 5
+    assert all("co_occurs" not in item.content for item in graph_items)
+    assert len({item.content for item in graph_items}) == 5
+
+    disabled = MemoryRecallService(
+        daily, lambda: Backend(), retrieval_mode="auto", graph_facts=False
+    )
+    items, _note = disabled.collect("Alice Apollo", scope="longterm", k=20)
+    assert not [item for item in items if item.source == "graph"]
+
+
+def test_recall_community_boost_adds_one_same_community_neighbour(
+    tmp_path: Path,
+) -> None:
+    class Backend(FakeBackend):
+        def recall(self, query: str, top_k: int = 8, **options: Any) -> dict[str, Any]:
+            return {
+                "memories": [
+                    {
+                        "memory": {
+                            "id": "m1",
+                            "content": (
+                                "Apollo release deploys to Kubernetes on Friday "
+                                "in production."
+                            ),
+                            "metadata": {
+                                "dream_community": 1,
+                                "entities": ["Apollo", "Kubernetes", "Friday"],
+                                "kind": "fact",
+                            },
+                        },
+                        "score": 0.9,
+                    },
+                    {
+                        "memory": {
+                            "id": "m2",
+                            "content": (
+                                "Apollo release deploys to Kubernetes on Friday "
+                                "in production cluster."
+                            ),
+                            "metadata": {
+                                "dream_community": 1,
+                                "entities": ["Apollo", "Kubernetes"],
+                            },
+                        },
+                        "score": 0.8,
+                    },
+                    {
+                        "memory": {
+                            "id": "m3",
+                            "content": (
+                                "Apollo release notes for Kubernetes are published "
+                                "monthly."
+                            ),
+                            "metadata": {
+                                "dream_community": 2,
+                                "entities": ["Apollo", "Kubernetes"],
+                            },
+                        },
+                        "score": 0.7,
+                    },
+                ]
+            }
+
+    daily = DailyStore(tmp_path)
+    service = MemoryRecallService(
+        daily, lambda: Backend(), retrieval_mode="lexical", top_k=3
+    )
+    items, _note = service.collect("Apollo release", scope="longterm", k=3)
+
+    identifiers = [item.identifier for item in items]
+    assert "m1" in identifiers
+    assert "m2" in identifiers
+    assert service.last_stats["community_boosted"] == 1
+
+
+def test_recall_filters_lexical_longterm_hits_without_significant_overlap(
+    tmp_path: Path,
+) -> None:
+    class Backend(FakeBackend):
+        def recall(self, query: str, top_k: int = 8, **options: Any) -> dict[str, Any]:
+            return {
+                "memories": [
+                    {
+                        "memory": {
+                            "id": "related",
+                            "content": "Apollo deploys on Friday.",
+                            "metadata": {"kind": "fact"},
+                        },
+                        "score": 0.9,
+                    },
+                    {
+                        "memory": {
+                            "id": "noise",
+                            "content": "Old unrelated note about lunch.",
+                            "metadata": {"kind": "fact"},
+                        },
+                        "score": 0.8,
+                    },
+                ]
+            }
+
+    daily = DailyStore(tmp_path)
+    service = MemoryRecallService(
+        daily, lambda: Backend(), retrieval_mode="lexical"
+    )
+    items, _note = service.collect("Apollo deployment", scope="longterm")
+    assert [item.identifier for item in items] == ["related"]
+
+    class GraphHintBackend(FakeBackend):
+        def call_tool(self, name: str, payload: dict[str, Any]) -> dict[str, Any]:
+            assert name == "graph_list_all"
+            return {
+                "nodes": [
+                    {
+                        "id": "entity:unbc",
+                        "label": "UNBC",
+                        "type": "organization",
+                        "degree": 2,
+                    }
+                ],
+                "edges": [],
+            }
+
+        def recall(self, query: str, top_k: int = 8, **options: Any) -> dict[str, Any]:
+            return {
+                "memories": [
+                    {
+                        "memory": {
+                            "id": "graph-only",
+                            "content": "The user is considering a northern university.",
+                            "metadata": {"kind": "fact"},
+                        },
+                        "score": 0.7,
+                    }
+                ]
+            }
+
+    hinted = MemoryRecallService(
+        daily, lambda: GraphHintBackend(), retrieval_mode="auto"
+    )
+    items, _note = hinted.collect("Where is UNBC?", scope="longterm")
+    assert [item.identifier for item in items] == ["graph-only"]
+
+
+def test_recall_write_back_updates_recall_count_and_uses_observed_at(
+    tmp_path: Path,
+) -> None:
+    daily = DailyStore(tmp_path)
+    observed = datetime(2026, 10, 20, 9, tzinfo=UTC)
+    memory = {
+        "id": "mem:orbital",
+        "content": "The ORBITAL launch is on 2026-12-03.",
+        "importance": 0.5,
+        "created_at": "2026-10-27T00:00:00+00:00",
+        "metadata": {
+            "observed_at": observed.isoformat(),
+            "recall_count": 2,
+            "sora_kind": "consolidated",
+        },
+    }
+
+    class Backend(FakeBackend):
+        def recall(self, query: str, top_k: int = 8, **options: Any) -> dict[str, Any]:
+            return {"memories": [{"memory": dict(memory), "score": 0.9}]}
+
+    backend = Backend()
+    backend.save_memory(
+        {
+            "memory_id": "mem:orbital",
+            "content": memory["content"],
+            "importance": 0.5,
+            "metadata": dict(memory["metadata"]),
+        }
+    )
+    service = MemoryRecallService(daily, lambda: backend, retrieval_mode="lexical")
+    items, _note = service.collect("ORBITAL launch", scope="longterm")
+
+    assert len(items) == 1
+    assert items[0].timestamp == observed
+    record = backend.memories["mem:orbital"]
+    assert record["metadata"]["recall_count"] == 3
+    assert record["metadata"]["last_recalled_at"]
+    assert record["importance"] == 0.52
+
+
+def _legacy_row(
+    memory_id: str,
+    day: str,
+    message_id: int,
+    role: str,
+    content: str,
+) -> dict[str, Any]:
+    return {
+        "id": memory_id,
+        "content": content,
+        "role": role,
+        "importance": 0.45,
+        "created_at": f"{day} 00:00:00",
+        "metadata": {
+            "sora_kind": "verbatim",
+            "sora_role": role,
+            "source_day": day,
+            "source_message_id": message_id,
+            "sora_expires_at": "2027-01-01T00:00:00+00:00",
+        },
+    }
+
+
+def test_rebuild_transcript_rows_order_and_roles() -> None:
+    records = [
+        _legacy_row(
+            "daily:2026-10-25:2",
+            "2026-10-25",
+            2,
+            "assistant",
+            "Noted, the launch is Friday.",
+        ),
+        _legacy_row(
+            "daily:2026-10-25:1",
+            "2026-10-25",
+            1,
+            "user",
+            "The launch is on Friday.",
+        ),
+    ]
+    inventory = classify_legacy(records)
+    day = date(2026, 10, 25)
+    rows = transcript_rows(inventory.transcript_records(day), day, "sora")
+
+    assert [row["id"] for row in rows] == [1, 2]
+    assert [row["role"] for row in rows] == ["user", "assistant"]
+    assert rows[0]["ts"] == "2026-10-25T00:00:00+00:00"
+    assert rows[0]["user_id"] == "sora"
+
+
+def test_rebuild_dry_run_plans_without_writes(tmp_path: Path) -> None:
+    now = datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC)
+    config, daily, backend = _dream_setup(tmp_path, now)
+    backend.memories["daily:2026-10-26:1"] = _legacy_row(
+        "daily:2026-10-26:1",
+        "2026-10-26",
+        1,
+        "user",
+        "Alice is deploying Apollo to the Kubernetes cluster on Friday.",
+    )
+    backend.memories["daily:2026-10-26:2"] = _legacy_row(
+        "daily:2026-10-26:2",
+        "2026-10-26",
+        2,
+        "assistant",
+        "Understood, the Apollo deploy is scheduled for Friday.",
+    )
+    backend.memories["dream:link:old"] = {
+        "id": "dream:link:old",
+        "content": "legacy link",
+        "metadata": {"sora_kind": "inferred_link"},
+    }
+    stub = StubConsolidator(
+        ConsolidationResult(
+            memories=[
+                MemoryCandidate(
+                    kind="fact",
+                    content="Alice is deploying Apollo to Kubernetes on Friday.",
+                    importance=0.7,
+                    source_ids=[1],
+                )
+            ]
+        )
+    )
+    report = DreamRunner(
+        config, daily, backend, consolidator=stub, clock=lambda: now
+    ).rebuild(dry_run=True)
+
+    assert report["errors"] == []
+    assert set(backend.memories) == {
+        "daily:2026-10-26:1",
+        "daily:2026-10-26:2",
+        "dream:link:old",
+    }
+    summary = report["rebuild"]
+    assert summary["legacy_rows"] == 3
+    assert summary["delete_planned"] == 3
+    assert set(summary["delete_ids"]) == {
+        "daily:2026-10-26:1",
+        "daily:2026-10-26:2",
+        "dream:link:old",
+    }
+    planned = report["consolidated_days"][0]["planned"]
+    assert planned[0]["content"] == "Alice is deploying Apollo to Kubernetes on Friday."
+    assert len(stub.calls) == 1
+    assert [turn.id for turn in stub.calls[0][1]] == [1, 2]
+
+
+def test_rebuild_consolidates_and_deletes_legacy_rows(tmp_path: Path) -> None:
+    now = datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC)
+    config, daily, _ = _dream_setup(tmp_path, now)
+
+    class CaptureBackend(FakeBackend):
+        def __init__(self) -> None:
+            super().__init__()
+            self.saved_payloads: list[dict[str, Any]] = []
+
+        def save_memory(self, payload: dict[str, Any]) -> dict[str, Any]:
+            self.saved_payloads.append(dict(payload))
+            return super().save_memory(payload)
+
+    backend = CaptureBackend()
+    backend.memories["daily:2026-10-25:1"] = _legacy_row(
+        "daily:2026-10-25:1",
+        "2026-10-25",
+        1,
+        "user",
+        "Alice is deploying Apollo to the Kubernetes cluster on Friday.",
+    )
+    backend.memories["daily:2026-10-25:2"] = _legacy_row(
+        "daily:2026-10-25:2",
+        "2026-10-25",
+        2,
+        "assistant",
+        "Understood, the Apollo deploy is scheduled for Friday.",
+    )
+    backend.memories["dream:merge:fallback"] = {
+        "id": "dream:merge:fallback",
+        "content": "The ORCHID launch is on 2026-12-03 and needs a merged note.",
+        "metadata": {
+            "sora_kind": "merged",
+            "sources": ["daily:2026-10-26:1"],
+        },
+    }
+    backend.memories["dream:link:old"] = {
+        "id": "dream:link:old",
+        "content": "legacy link",
+        "metadata": {"sora_kind": "inferred_link"},
+    }
+    backend.memories["dream:conflict:keep"] = {
+        "id": "dream:conflict:keep",
+        "content": "Conflict kept for review.",
+        "importance": 0.8,
+        "metadata": {"sora_kind": "conflict", "durable": True},
+    }
+
+    class DayStub(StubConsolidator):
+        def __call__(self, day, turns, known_entities=()):
+            self.calls.append((day, list(turns), list(known_entities)))
+            if day == date(2026, 10, 25):
+                content = "Alice is deploying Apollo to Kubernetes on Friday."
+            else:
+                content = (
+                    "The ORCHID launch is on 2026-12-03 and needs a merged note."
+                )
+            return ConsolidationResult(
+                memories=[
+                    MemoryCandidate(
+                        kind="fact",
+                        content=content,
+                        importance=0.7,
+                        source_ids=[turns[0].id],
+                        observed_at=turns[0].ts,
+                    )
+                ]
+            )
+
+    stub = DayStub()
+    report = DreamRunner(
+        config, daily, backend, consolidator=stub, clock=lambda: now
+    ).rebuild()
+
+    assert report["errors"] == []
+    summary = report["rebuild"]
+    assert summary["legacy_rows"] == 4
+    assert summary["legacy_days"] == ["2026-10-25", "2026-10-26"]
+    assert summary["days_consolidated"] == 2
+    assert summary["deleted"] == 4
+    assert "dream:conflict:keep" in backend.memories
+    for legacy_id in (
+        "daily:2026-10-25:1",
+        "daily:2026-10-25:2",
+        "dream:merge:fallback",
+        "dream:link:old",
+    ):
+        assert legacy_id not in backend.memories
+    first_id = memory_id_for("Alice is deploying Apollo to Kubernetes on Friday.")
+    second_id = memory_id_for(
+        "The ORCHID launch is on 2026-12-03 and needs a merged note."
+    )
+    assert first_id in backend.memories
+    assert second_id in backend.memories
+    saved = next(
+        payload
+        for payload in backend.saved_payloads
+        if payload["memory_id"] == first_id
+    )
+    assert saved["user_id"] == "sora"
+    assert saved["metadata"]["source_day"] == "2026-10-25"
+    assert [entry["source"] for entry in report["consolidated_days"]] == [
+        "rebuild",
+        "rebuild",
+    ]
+    assert [turn.id for turn in stub.calls[0][1]] == [1, 2]
+
+
+def test_rebuild_keeps_legacy_rows_when_consolidation_fails(
+    tmp_path: Path,
+) -> None:
+    now = datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC)
+    config, daily, backend = _dream_setup(tmp_path, now)
+    backend.memories["daily:2026-10-25:1"] = _legacy_row(
+        "daily:2026-10-25:1",
+        "2026-10-25",
+        1,
+        "user",
+        "Alice is deploying Apollo to the Kubernetes cluster on Friday.",
+    )
+    backend.memories["dream:link:old"] = {
+        "id": "dream:link:old",
+        "content": "legacy link",
+        "metadata": {"sora_kind": "inferred_link"},
+    }
+    stub = StubConsolidator(error=RuntimeError("model down"))
+    report = DreamRunner(
+        config, daily, backend, consolidator=stub, clock=lambda: now
+    ).rebuild()
+
+    assert report["errors"]
+    assert "daily:2026-10-25:1" in backend.memories
+    assert "dream:link:old" not in backend.memories
+    summary = report["rebuild"]
+    assert summary["days_consolidated"] == 0
+    assert summary["deleted"] == 1
+
+
+def test_cleanup_legacy_graph_removes_legacy_nodes_and_edges(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "cortex.db"
+    conn = sqlite3.connect(str(db))
+    conn.execute(
+        "CREATE TABLE graph_nodes (id TEXT PRIMARY KEY, node_type TEXT)"
+    )
+    conn.execute(
+        "CREATE TABLE graph_edges (id TEXT PRIMARY KEY, from_node_id TEXT, "
+        "to_node_id TEXT, edge_type TEXT, weight REAL)"
+    )
+    for node_id, node_type in [
+        ("memory:m1", "memory"),
+        ("memory:daily:2026-12-26:1", "memory"),
+        ("entity:alpha", "entity"),
+        ("entity:gamma", "event"),
+        ("entity:hey", "entity"),
+        ("entity:beta", "entity"),
+        ("chunk:doc1", "chunk"),
+    ]:
+        conn.execute(
+            "INSERT INTO graph_nodes (id, node_type) VALUES (?, ?)",
+            (node_id, node_type),
+        )
+    for edge_id, left, right, kind in [
+        ("e1", "memory:m1", "entity:alpha", "mentions"),
+        ("e2", "memory:m1", "entity:gamma", "mentions"),
+        ("e3", "memory:daily:2026-12-26:1", "entity:hey", "mentions"),
+        ("e4", "entity:hey", "entity:beta", "co_occurs"),
+        ("e5", "entity:alpha", "entity:gamma", "works_on"),
+        ("e6", "entity:alpha", "entity:beta", "related_to"),
+    ]:
+        conn.execute(
+            "INSERT INTO graph_edges (id, from_node_id, to_node_id, edge_type, "
+            "weight) VALUES (?, ?, ?, ?, 1.0)",
+            (edge_id, left, right, kind),
+        )
+    conn.commit()
+    conn.close()
+
+    result = cleanup_legacy_graph(db, ["m1"])
+
+    conn = sqlite3.connect(str(db))
+    nodes = {row[0] for row in conn.execute("SELECT id FROM graph_nodes")}
+    edges = {
+        row[0]
+        for row in conn.execute("SELECT id FROM graph_edges")
+    }
+    conn.close()
+    assert nodes == {
+        "memory:m1",
+        "entity:alpha",
+        "entity:gamma",
+        "chunk:doc1",
+    }
+    assert edges == {"e1", "e2", "e5"}
+    assert result["nodes_removed"] == 3
+    assert result["edges_removed"] == 3
+    assert result["protected_entities"] == 2
+
+
+def test_dream_auto_rebuilds_legacy_rows_first(tmp_path: Path) -> None:
+    day = datetime(2026, 10, 26, 23, tzinfo=UTC)
+    now = datetime(2026, 10, 27, 0, 0, 1, tzinfo=UTC)
+    config, daily, backend = _dream_setup(tmp_path, day)
+    backend.memories["daily:2026-10-25:1"] = _legacy_row(
+        "daily:2026-10-25:1",
+        "2026-10-25",
+        1,
+        "user",
+        "Alice is deploying Apollo to the Kubernetes cluster on Friday.",
+    )
+    stub = StubConsolidator(
+        ConsolidationResult(
+            memories=[
+                MemoryCandidate(
+                    kind="decision",
+                    content="Alice is deploying Apollo to Kubernetes on Friday.",
+                    importance=0.8,
+                    source_ids=[1],
+                )
+            ]
+        )
+    )
+    report = DreamRunner(
+        config, daily, backend, consolidator=stub, clock=lambda: now
+    ).run()
+
+    assert report["errors"] == []
+    assert report["legacy_rebuilt"] is True
+    assert "daily:2026-10-25:1" not in backend.memories
+    assert memory_id_for("Alice is deploying Apollo to Kubernetes on Friday.") in (
+        backend.memories
+    )
+    assert report["rebuild"]["deleted"] == 1
+    assert report["rebuild"]["days_consolidated"] == 1
+    assert len(stub.calls) == 1
+
+
+
+def test_recall_retries_with_single_significant_term_when_sidecar_returns_nothing(
+    tmp_path: Path,
+) -> None:
+    class Backend(FakeBackend):
+        def __init__(self) -> None:
+            super().__init__()
+            self.queries: list[str] = []
+
+        def recall(self, query: str, top_k: int = 8, **options: Any) -> dict[str, Any]:
+            self.queries.append(query)
+            if query == "universities":
+                return {
+                    "memories": [
+                        {
+                            "memory": {
+                                "id": "u1",
+                                "content": "Marco shortlisted Canadian universities.",
+                                "metadata": {
+                                    "sora_memory_kind": "fact",
+                                    "kind": "memory",
+                                },
+                            },
+                            "score": 0.8,
+                        }
+                    ]
+                }
+            return {"memories": []}
+
+    daily = DailyStore(tmp_path)
+    backend = Backend()
+    service = MemoryRecallService(
+        daily, lambda: backend, retrieval_mode="auto"
+    )
+    items, _note = service.collect(
+        "what universities did we discuss", scope="longterm"
+    )
+
+    assert backend.queries[0] == "what universities did we discuss"
+    assert "universities" in backend.queries
+    assert [item.identifier for item in items] == ["u1"]
+    assert items[0].kind == "fact"
+
