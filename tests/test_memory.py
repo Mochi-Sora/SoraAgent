@@ -34,6 +34,7 @@ from sora_agent.memory.dream import DreamRunner
 from sora_agent.memory.entities import extract_entities, graph_hints
 from sora_agent.memory.hook import MemoryHook
 from sora_agent.memory.louvain import louvain_communities
+from sora_agent.memory.maintenance import optimize_active
 from sora_agent.memory.rebuild import (
     classify_legacy,
     cleanup_legacy_graph,
@@ -3861,3 +3862,53 @@ def test_recall_retries_with_single_significant_term_when_sidecar_returns_nothin
     assert [item.identifier for item in items] == ["u1"]
     assert items[0].kind == "fact"
 
+
+
+def test_optimize_active_merges_fts_tombstones_and_vacuums(tmp_path: Path) -> None:
+    config = config_for(tmp_path)
+    config.ensure_directories()
+    conn = sqlite3.connect(str(config.db_path))
+    conn.execute("CREATE VIRTUAL TABLE messages_fts USING fts5(content)")
+    for index in range(200):
+        conn.execute(
+            "INSERT INTO messages_fts(content) VALUES (?)",
+            (f"memory {index} about Apollo and Kubernetes release {index} " * 8,),
+        )
+    conn.execute("DELETE FROM messages_fts WHERE rowid > 10")
+    conn.commit()
+    conn.close()
+    before = config.db_path.stat().st_size
+
+    result = optimize_active(config, vacuum=True)
+
+    assert result["ok"] is True
+    assert result["vacuumed"] is True
+    assert result["fts_optimized"] == ["messages_fts"]
+    assert result["bytes_before"] == before
+    assert result["bytes"] < before
+    conn = sqlite3.connect(str(config.db_path))
+    try:
+        count = conn.execute("SELECT COUNT(*) FROM messages_fts").fetchone()[0]
+        hits = conn.execute(
+            "SELECT COUNT(*) FROM messages_fts "
+            "WHERE messages_fts MATCH 'Apollo'"
+        ).fetchone()[0]
+    finally:
+        conn.close()
+    assert count == 10
+    assert hits == 10
+
+
+def test_optimize_active_handles_plain_database(tmp_path: Path) -> None:
+    config = config_for(tmp_path)
+    config.ensure_directories()
+    conn = sqlite3.connect(str(config.db_path))
+    conn.execute("CREATE TABLE seed(x)")
+    conn.commit()
+    conn.close()
+
+    result = optimize_active(config, vacuum=True)
+
+    assert result["ok"] is True
+    assert result["fts_optimized"] == []
+    assert result["bytes"] >= result["bytes_before"]

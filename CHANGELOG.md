@@ -9,6 +9,26 @@ installable tags.
 Unreleased work is listed under `[Unreleased]` and renamed to the release
 version (with its date) when the tag is cut.
 
+## [0.6.2] - 2026-12-31
+
+### Fixed
+
+- **Memory maintenance reclaims FTS space.** `sora-memory optimize [--vacuum]`
+  now runs FTS5 `optimize` on every FTS5 index in the active CortexDB
+  (`messages_fts`, `messages_fts_cjk`, `chunks_fts`, `chunks_fts_cjk`, or any
+  other FTS5 table) to merge tombstones left by bulk deletes before
+  `PRAGMA optimize`, `ANALYZE`, and the optional `VACUUM`. The result reports
+  `bytes_before`, `bytes`, and `fts_optimized`. On the VPS memory database
+  this shrinks the file from 10.0 MiB to 7.3 MiB immediately after the 0.6.1
+  legacy rebuild; the remaining ~5.9 MiB is CortexDB's `change_log` (7-day
+  change feed, mostly the legacy deletes), which prunes itself automatically
+  and is reclaimed by a later vacuum.
+
+### Compatibility
+
+- Protocol spec unchanged at 2.3.0; `sora-desktop` bridge stays 0.3.7;
+  SoraDesk 0.3.7 compatible.
+
 ## [0.6.1] - 2026-12-31
 
 ### Fixed
