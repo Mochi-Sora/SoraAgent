@@ -26,7 +26,7 @@ from typing import Any, TypeVar
 
 from .channel_kinds import normalize_channel_kind
 
-CONFIG_VERSION = 1
+CONFIG_VERSION = 2
 DEFAULT_ROOT = Path.home() / ".sora_agent"
 DEFAULT_CONFIG_PATH = DEFAULT_ROOT / "config.json"
 DEFAULT_SECRETS_PATH = DEFAULT_ROOT / "secrets.env"
@@ -633,7 +633,7 @@ class FeatureSettings:
 @dataclass
 class LimitSettings:
     max_steps: int = 12
-    max_turns: int = 80
+    max_turns: int = 1
     max_history_messages: int = 500
     provider_timeout: float = 60.0
     provider_retries: int = 3
@@ -644,7 +644,7 @@ class LimitSettings:
 
     def __post_init__(self) -> None:
         self.max_steps = _as_int(self.max_steps, 12, minimum=1)
-        self.max_turns = _as_int(self.max_turns, 80, minimum=0)
+        self.max_turns = _as_int(self.max_turns, 1, minimum=0)
         self.max_history_messages = max(
             1, min(_as_int(self.max_history_messages, 500, minimum=1), 5000)
         )
@@ -804,14 +804,29 @@ class Settings:
         # Missing sections inherit the preset the file claims to use.  This
         # keeps old or hand-edited files forward-compatible.
         merged = _deep_merge(base_settings(mode).to_dict(), raw)
+        version = _as_int(raw.get("version"), 1, minimum=1)
+        limits = LimitSettings.from_dict(merged.get("limits"))
+        # Config version 1 persisted the old 40/80-turn context windows.  The
+        # state-first context keeps only the previous exchange (1 turn), so
+        # migrate those legacy defaults once.  A version-2 file is honored
+        # verbatim, including an explicit larger window.
+        if version < CONFIG_VERSION:
+            raw_limits = raw.get("limits")
+            stored_turns = (
+                raw_limits.get("max_turns")
+                if isinstance(raw_limits, Mapping)
+                else None
+            )
+            if stored_turns in (40, 80):
+                limits.max_turns = 1
         return cls(
-            version=_as_int(merged.get("version"), CONFIG_VERSION, minimum=1),
+            version=CONFIG_VERSION,
             setup=SetupSettings.from_dict(merged.get("setup")),
             agent=AgentSettings.from_dict(merged.get("agent")),
             provider=ProviderSettings.from_dict(merged.get("provider")),
             channel=ChannelSettings.from_dict(merged.get("channel")),
             features=FeatureSettings.from_dict(merged.get("features")),
-            limits=LimitSettings.from_dict(merged.get("limits")),
+            limits=limits,
             paths=PathSettings.from_dict(merged.get("paths")),
         )
 
@@ -873,7 +888,7 @@ def recommended_settings() -> Settings:
         ),
         limits=LimitSettings(
             max_steps=12,
-            max_turns=80,
+            max_turns=1,
             provider_timeout=60.0,
             provider_retries=3,
             tool_timeout=60.0,
@@ -912,7 +927,7 @@ def advanced_settings() -> Settings:
         ),
         limits=LimitSettings(
             max_steps=8,
-            max_turns=40,
+            max_turns=1,
             provider_timeout=30.0,
             provider_retries=2,
             tool_timeout=30.0,
@@ -954,7 +969,7 @@ def legacy_settings() -> Settings:
         ),
         limits=LimitSettings(
             max_steps=8,
-            max_turns=40,
+            max_turns=1,
             provider_timeout=30.0,
             provider_retries=2,
             tool_timeout=30.0,

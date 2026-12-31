@@ -476,6 +476,7 @@ def test_handler_keeps_full_history_when_no_window_is_configured(tmp_path):
     handler = ChatHandler(
         provider,
         max_steps=1,
+        max_turns=0,
         clock=False,
         quality=False,
         sessions=store,

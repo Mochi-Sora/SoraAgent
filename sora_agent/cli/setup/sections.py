@@ -414,7 +414,9 @@ def _configure_limits(settings: Settings) -> None:
         "Maximum tool steps per turn", settings.limits.max_steps, 1
     )
     settings.limits.max_turns = _pkg()._ask_int(
-        "Conversation turns kept", settings.limits.max_turns, 0
+        "Conversation turns kept in context (1 = previous turn only, 0 = no limit)",
+        settings.limits.max_turns,
+        0,
     )
     settings.limits.tool_timeout = _pkg()._ask_float(
         "Tool timeout (seconds)", settings.limits.tool_timeout, 0.1

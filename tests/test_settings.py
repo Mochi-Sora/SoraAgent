@@ -21,6 +21,7 @@ from sora_agent.model_catalog import (
 )
 from sora_agent.persona import apply_persona, display_name, persona_prompt
 from sora_agent.settings import (
+    CONFIG_VERSION,
     AgentSettings,
     ChannelSettings,
     FileSettings,
@@ -77,7 +78,7 @@ def test_recommended_preset_turns_everything_on():
     assert features.quality is True
 
     assert settings.limits.max_steps == 12
-    assert settings.limits.max_turns == 80
+    assert settings.limits.max_turns == 1
     assert settings.limits.provider_timeout == 60.0
     assert settings.limits.provider_retries == 3
 
@@ -99,6 +100,7 @@ def test_advanced_preset_turns_optional_features_off():
     assert features.sessions is False
     assert features.approval == "off"
     assert features.quality is False
+    assert settings.limits.max_turns == 1
 
 
 def test_legacy_preset_matches_the_environment_only_gateway():
@@ -114,7 +116,21 @@ def test_legacy_preset_matches_the_environment_only_gateway():
     assert settings.features.approval == "ask"
     assert settings.features.quality is True
     assert settings.limits.max_steps == 8
-    assert settings.limits.max_turns == 40
+    assert settings.limits.max_turns == 1
+
+
+def test_legacy_config_turn_windows_migrate_to_previous_turn():
+    for legacy in (40, 80):
+        data = Settings().to_dict()
+        data["version"] = 1
+        data["limits"]["max_turns"] = legacy
+        migrated = Settings.from_dict(data)
+        assert migrated.version == CONFIG_VERSION
+        assert migrated.limits.max_turns == 1
+
+    explicit = Settings().to_dict()
+    explicit["limits"]["max_turns"] = 80
+    assert Settings.from_dict(explicit).limits.max_turns == 80
 
 
 # ---------------------------------------------------------------------------

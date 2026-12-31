@@ -7,7 +7,7 @@
 <p align="center"><strong>The self-hosted agent runtime that stays small, explicit, and yours.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/Mochi-Sora/SoraAgent/releases"><img src="https://img.shields.io/badge/version-0.6.2-1f6feb" alt="Version 0.6.2"></a>
+  <a href="https://github.com/Mochi-Sora/SoraAgent/releases"><img src="https://img.shields.io/badge/version-0.6.3-1f6feb" alt="Version 0.6.3"></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.11%2B-3776ab" alt="Python 3.11+"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-2ea44f" alt="AGPL-3.0-only"></a>
   <a href="https://github.com/Mochi-Sora/SoraAgent-Benchmarks"><img src="https://img.shields.io/badge/live%20benchmark%20%C2%B7%200.5.4-90.6%2F100-6f42c1" alt="Live benchmark 90.6/100 on SoraAgent 0.5.4"></a>
@@ -159,13 +159,13 @@ No model key yet? Choose the offline mock provider in setup and try the full loo
 **macOS / Linux**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.6.2/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.6.3/install.sh | bash
 ```
 
 **Windows (PowerShell)**
 
 ```powershell
-irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.6.2/install.ps1 | iex
+irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.6.3/install.ps1 | iex
 ```
 
 Windows PowerShell 5.1 or newer; installs per-user. The macOS/Linux installer
@@ -190,7 +190,7 @@ SoraDesk can be used alongside Telegram or any other channel. Pass `--with-bridg
 `SORA_BRIDGE=install|skip`) to pre-answer the bridge prompt, for example:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.6.2/install.sh \
+curl -fsSL https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.6.3/install.sh \
   | bash -s -- --mode recommended --with-bridge
 ```
 
@@ -222,28 +222,28 @@ Common options:
 
 ```bash
 # Install and start Recommended Setup (everything on)
-curl -fsSL .../v0.6.2/install.sh | bash -s -- --mode recommended
+curl -fsSL .../v0.6.3/install.sh | bash -s -- --mode recommended
 
 # Install and start Advanced Setup (optional subsystems off)
-curl -fsSL .../v0.6.2/install.sh | bash -s -- --mode advanced
+curl -fsSL .../v0.6.3/install.sh | bash -s -- --mode advanced
 
 # Install only; run `sora setup` yourself later
-curl -fsSL .../v0.6.2/install.sh | bash -s -- --no-setup
+curl -fsSL .../v0.6.3/install.sh | bash -s -- --no-setup
 
 # Do not touch system packages; fail if a prerequisite is missing
-curl -fsSL .../v0.6.2/install.sh | bash -s -- --no-deps
+curl -fsSL .../v0.6.3/install.sh | bash -s -- --no-deps
 
 # Core package only (no optional extras; no `sora` wizard)
-curl -fsSL .../v0.6.2/install.sh | SORA_EXTRAS=none bash
+curl -fsSL .../v0.6.3/install.sh | SORA_EXTRAS=none bash
 
 # Select a branch or release tag (the v prefix is optional)
-curl -fsSL .../v0.6.2/install.sh | bash -s -- --version main
+curl -fsSL .../v0.6.3/install.sh | bash -s -- --version main
 
 # Install from a local checkout
 ./install.sh --source .
 
 # Uninstall (add --purge to delete ~/.sora_agent data as well)
-curl -fsSL .../v0.6.2/install.sh | bash -s -- --uninstall
+curl -fsSL .../v0.6.3/install.sh | bash -s -- --uninstall
 ```
 
 On Windows, set options through environment variables before `irm ... | iex`
@@ -251,8 +251,8 @@ On Windows, set options through environment variables before `irm ... | iex`
 parameters:
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.6.2/install.ps1))) -Mode recommended
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.6.2/install.ps1))) -Version main -NoSetup
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.6.3/install.ps1))) -Mode recommended
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Mochi-Sora/SoraAgent/v0.6.3/install.ps1))) -Version main -NoSetup
 ```
 
 | Option | Environment variable | Default |
@@ -1393,6 +1393,14 @@ explicitly with `StatefulProvider`.
   turn only when the user's own message explicitly asks to update state.  The
   same rule applies to `USER.md`/`SOUL.md` edits; tool output alone can never
   persist a state or identity change.
+- **Context window**: with `limits.max_turns` at its default of 1, each turn
+  replays only the previous user/assistant exchange, alongside the state
+  document, identity, clock, and the current message. Older conversation is
+  not compressed: `memory_recall` searches the verbatim daily store (a 7-day
+  horizon by default, `SORA_MEMORY_RECALL_DAYS`) and the consolidated
+  long-term memory that dream promotes. Only `limits.max_history_messages`
+  (default 500) bounds the on-disk history record; it is independent of what
+  is replayed into context.
 - **Prompt caching**: the state is part of the leading system block, before the
   conversation. It changes only when the model applies a state edit, so the
   conversation suffix remains cacheable between edits.
@@ -1744,7 +1752,7 @@ firewall always redacts against the updated profile.
 | `BaseChannel` | Transport ABC: `start()` (blocks), `stop()` (idempotent), `send()`, an optional typing indicator, `supports_streaming` (edit a live message as text arrives), plus the shared `allow_from` authorization rule (`"*"` allows everyone; an empty list denies everyone — a token is not an access policy). |
 | `ChannelManager` | Supervises channels, dispatches commands, runs turns in tasks with a conversation-wide lock, bounds the pending-turn queue (default 32) and rate-limits the unified conversation (default 20 turns/minute), answers control commands, delivers outbound with retries. If a channel dies, the gateway shuts down rather than half-serving. |
 | `ChatHandler` | Unified conversation history, run assembly, streaming, cancellation, `/status`, `/eval`, `/reset`, `/cancel`, `/reasoning`, and message editing. |
-| `UnifiedSessionStore` | Durable JSON conversation history: one unified version-2 record (`session_id: "main"`) at `~/.sora_agent/session/history.json` (override `SORA_SESSION_ROOT` or `paths.session_root`). Recognized legacy per-session files are archived under `session/archive/` on first run; unrelated files are left in place. History is trimmed to `limits.max_history_messages` messages (default 500, cap 5000); the value is set in the config file only. |
+| `UnifiedSessionStore` | Durable JSON conversation history: one unified version-2 record (`session_id: "main"`) at `~/.sora_agent/session/history.json` (override `SORA_SESSION_ROOT` or `paths.session_root`). Recognized legacy per-session files are archived under `session/archive/` on first run; unrelated files are left in place. History is trimmed to `limits.max_history_messages` messages (default 500, cap 5000); the value is set in the config file only. The file is the durable record and the source for `chat.history`; the prompt window is separate (`limits.max_turns`, default 1 = previous exchange only). |
 | `ApprovalBroker` / `ChannelApprovalGate` | Chat-based approvals (see [Human approval](#human-approval)). |
 
 ### Built-in channels
@@ -2007,7 +2015,7 @@ The config file is deliberately plain JSON:
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "setup": {"mode": "recommended", "completed_at": "2026-11-05T00:00:00+00:00"},
   "agent": {
     "name": "Sora",
@@ -2041,7 +2049,7 @@ The config file is deliberately plain JSON:
     "quality": true,
     "scheduled": {"enabled": false, "interval_hours": 3, "tools": ["calendar_list", "memory_recall"]}
   },
-  "limits": {"max_steps": 12, "max_turns": 80, "max_history_messages": 500, "max_stream_chars": 3500},
+  "limits": {"max_steps": 12, "max_turns": 1, "max_history_messages": 500, "max_stream_chars": 3500},
   "paths": {"session_root": null, "calendar_db": null}
 }
 ```
@@ -2055,6 +2063,16 @@ automatic rewrite of `SOUL.md`.
 messages the unified conversation file on disk retains. It is set only in the
 config file — setup does not prompt for it — and is independent of
 `limits.max_turns`.
+
+`limits.max_turns` (default 1; `0` disables the cap) bounds how much prior
+conversation is replayed to the model on a turn. One turn is the previous
+user/assistant exchange, so the default is the state-first context: the state
+document, the previous exchange, and the current message. Older turns are not
+summarized or compressed; the model reaches them on demand with
+`memory_recall` (verbatim daily store, 7-day horizon by default, plus the
+consolidated long-term memory). Config version 1 files that still carry the old
+40/80-turn defaults are migrated to 1 when loaded; a version-2 file's explicit
+`limits.max_turns` is honored.
 
 Keys that come from the environment (for example `OPENAI_API_KEY` or
 `SORA_TELEGRAM_TOKEN`) are stored separately in `secrets.env`. Environment
@@ -2084,7 +2102,7 @@ deployments behave exactly as before. Flags and `SORA_*` variables still win.
 | `--model` | provider default | Model id; overrides `OPENAI_MODEL` style variables. |
 | `--temperature` | provider default | Sampling temperature; overrides `SORA_TEMPERATURE`. |
 | `--max-steps` | `8` | Tool steps per turn. |
-| `--max-turns` | `40` | Conversation turns kept. |
+| `--max-turns` | `1` | Conversation turns kept in context (previous exchange only; `0` = no limit). |
 | `--no-sessions` | off | Keep history in memory only. |
 | `--provider-timeout` | `30` | Provider request timeout (s). |
 | `--provider-retries` | `2` | Provider retries. |

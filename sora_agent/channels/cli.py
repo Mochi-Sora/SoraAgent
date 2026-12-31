@@ -457,7 +457,10 @@ def _parser() -> argparse.ArgumentParser:
         "--max-turns",
         type=int,
         default=None,
-        help="conversation turns kept per session",
+        help=(
+            "conversation turns kept in context "
+            "(default 1 = previous turn only; 0 = no limit)"
+        ),
     )
     parser.add_argument(
         "--no-sessions",

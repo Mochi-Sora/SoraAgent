@@ -196,7 +196,7 @@ class ChatHandler:
         quality: Any = None,
         emitter: Callable[[OutboundMessage], None] | None = None,
         max_steps: int = 8,
-        max_turns: int = 40,
+        max_turns: int = 1,
         max_history_messages: int = 500,
         max_tool_result_chars: int = 4000,
         tool_timeout: float = 30.0,

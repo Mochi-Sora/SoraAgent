@@ -9,6 +9,22 @@ installable tags.
 Unreleased work is listed under `[Unreleased]` and renamed to the release
 version (with its date) when the tag is cut.
 
+## [0.6.3] - 2026-12-31
+
+### Fixed
+
+- **State-first context is previous-exchange-only by default.**
+  `limits.max_turns` now defaults to 1 (it was 80 in the recommended preset
+  and 40 in the legacy and advanced presets, and `ChatHandler` defaulted to
+  40), so the model gets only the previous user/assistant exchange plus the
+  state document instead of replaying a 40–80-turn window. Older conversation
+  stays reachable through `memory_recall` — the daily store keeps a 7-day
+  verbatim horizon and dream consolidates the rest into long-term memory —
+  with no transcript compression involved. Config version 1 files that still
+  carry the old 40/80 defaults are migrated to 1 on load; config version is
+  now 2, and an explicit `limits.max_turns` in a version-2 file is honored.
+  `--max-turns` and the setup prompt still allow overrides (`0` keeps no cap).
+
 ## [0.6.2] - 2026-12-31
 
 ### Fixed
