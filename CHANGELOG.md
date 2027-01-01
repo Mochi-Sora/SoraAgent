@@ -9,6 +9,27 @@ installable tags.
 Unreleased work is listed under `[Unreleased]` and renamed to the release
 version (with its date) when the tag is cut.
 
+## [0.6.4] - 2027-01-01
+
+### Changed
+
+- **Prompt text is tighter and memory recall is recommended.**
+  `SYSTEM_PROMPT`, `CHAT_SYSTEM_PROMPT`, persona guidance, the `AGENT.md`
+  primer, tool/memory/untrusted policies, identity/state/clock sections, and
+  the specialist, scheduled, memory-consolidation, insight, wake, and judge
+  prompts were compressed for token efficiency (about 19% fewer characters)
+  with protocol markers, JSON shapes, and safety rules preserved.
+  `MEMORY_POLICY` now presents `memory_recall` as optional but recommended
+  before answering unless the task is self-contained, noting that daily
+  memory stores recent user/assistant messages and long-term memory stores
+  consolidated facts, preferences, decisions, and events, while session state
+  is only a compact summary.
+
+### Compatibility
+
+- Protocol spec unchanged at 2.3.0; `sora-desktop` bridge stays 0.3.7;
+  SoraDesk 0.3.7 compatible.
+
 ## [0.6.3] - 2026-12-31
 
 ### Fixed
