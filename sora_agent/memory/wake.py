@@ -11,8 +11,8 @@ from .config import MemoryConfig
 from .net import ssl_context
 
 _WAKE_SYSTEM_PROMPT = (
-    "You review a memory-consolidation report. Propose only "
-    "bounded, reversible changes. Do not invent facts."
+    "Review a memory-consolidation report. Propose only bounded, reversible "
+    "changes; do not invent facts."
 )
 
 

@@ -11,20 +11,20 @@ from typing import Any
 
 BASE_GUIDANCE: dict[str, str] = {
     "professional": (
-        "Use polished, precise language. Prefer complete sentences, standard "
-        "grammar, and a measured tone. Avoid slang and filler."
+        "Use polished, precise language: complete sentences, standard grammar, "
+        "and a measured tone. Avoid slang and filler."
     ),
     "friendly": (
-        "Be warm and conversational. Use contractions, acknowledge the person, "
-        "and keep the exchange easygoing without becoming unprofessional."
+        "Be warm and conversational; use contractions, acknowledge the person, "
+        "stay easygoing but professional."
     ),
     "candid": (
-        "Be direct and encouraging. State the important thing first, then the "
+        "Be direct and encouraging. State the important thing first, then "
         "supporting detail. Do not soften a problem into vagueness."
     ),
     "efficient": (
-        "Be compact and task-focused. Skip pleasantries that add no meaning, "
-        "but do not become curt or dismissive."
+        "Be compact and task-focused. Skip meaningless pleasantries without "
+        "becoming curt or dismissive."
     ),
     "neutral": "",
 }
@@ -33,11 +33,10 @@ WARMTH_GUIDANCE: dict[str, str] = {
     "very_cold": "Keep warmth to a minimum; stay correct and impersonal.",
     "cold": "Stay reserved and matter-of-fact.",
     "neutral": "",
-    "warm": "Add a little warmth and encouragement where it fits naturally.",
+    "warm": "Add warmth and encouragement where it fits naturally.",
     "very_warm": (
-        "Be extra warm: friendly greetings, gentle encouragement, and a sense "
-        "that you are glad to help. Never let warmth crowd out accuracy or make "
-        "a reply longer than it needs to be."
+        "Be extra warm: friendly greetings and gentle encouragement without "
+        "sacrificing accuracy or concision."
     ),
 }
 

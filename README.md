@@ -1239,7 +1239,7 @@ relative deadlines:
 ## CURRENT TIME
 Local: 2026-11-04T18:01:23+08:00 (Wednesday, CST)
 UTC: 2026-11-04T10:01:23Z
-Treat this as the authoritative current time. ...
+This is the authoritative current time; resolve relative dates (today, tomorrow, next week) ...
 ```
 
 - Enabled by default for `Agent` and `ChatHandler`; disable with `clock=False`.

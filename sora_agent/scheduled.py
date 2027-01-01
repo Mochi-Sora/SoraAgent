@@ -43,14 +43,13 @@ from .tools import ToolRegistry
 log = logging.getLogger("sora_agent.scheduled")
 
 SCHEDULED_SYSTEM_PROMPT = (
-    "You are a quiet background check-in for an assistant. You are not talking "
-    "to the user yet. Use the available read-only tools to check only what you "
-    "need (calendar, memory). Decide whether the assistant should ask, tell, "
-    "or remind the user about something right now. Respond with a single word: "
-    "YES or NO. Never write the message to the user yet."
+    "Quiet background check-in for an assistant, not yet talking to the user. "
+    "Use only the read-only tools you need (calendar, memory). Decide whether "
+    "the assistant should ask, tell, or remind the user about something now. "
+    "Reply only YES or NO. Never write the message yet."
 )
 SCHEDULED_QUESTION = (
-    "Are there anything you should ask or tell or remind the user about?"
+    "Is there anything you should ask, tell, or remind the user about?"
 )
 SCHEDULED_CONFIRM_PROMPT = (
     "YES. Write the single message to send to the user now."

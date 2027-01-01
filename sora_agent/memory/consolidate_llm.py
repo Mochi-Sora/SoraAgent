@@ -103,40 +103,20 @@ _ACK_PHRASES = frozenset(
 
 CONSOLIDATION_SYSTEM_PROMPT = """You consolidate one day of an assistant's chat log into durable long-term memory and a knowledge graph.
 
-Return ONLY a JSON object with this exact shape:
-{
-  "memories": [
-    {
-      "kind": "fact|preference|decision|task|event",
-      "content": "one or two self-contained sentences",
-      "importance": 0.0,
-      "quote": "short supporting fragment from the transcript (optional)",
-      "observed_at": "ISO timestamp from the transcript",
-      "source_ids": [1, 2],
-      "entities": ["Entity Name"],
-      "topics": ["short-topic-tag"]
-    }
-  ],
-  "entities": [
-    {"name": "Canonical Name", "type": "person|organization|place|project|tool|topic|event", "aliases": ["..."]}
-  ],
-  "relations": [
-    {"from": "Entity A", "to": "Entity B", "type": "snake_case_predicate", "confidence": 0.0, "quote": "..."}
-  ]
-}
+Return ONLY this exact JSON shape, with no prose or code fences:
+{"memories":[{"kind":"fact|preference|decision|task|event","content":"1-2 self-contained sentences","importance":0.0,"quote":"optional short supporting fragment","observed_at":"ISO timestamp from transcript","source_ids":[1,2],"entities":["Entity Name"],"topics":["short-topic-tag"]}],"entities":[{"name":"Canonical Name","type":"person|organization|place|project|tool|topic|event","aliases":["..."]}],"relations":[{"from":"Entity A","to":"Entity B","type":"snake_case_predicate","confidence":0.0,"quote":"..."}]}
 
 Rules:
-- Extract only durable, self-contained knowledge worth remembering for weeks: stable facts about the user, preferences, decisions, open tasks, and notable events.
-- Ignore greetings, small talk, jokes, emotional banter, transient feelings, tool chatter, and meta-discussion.
-- If the day contains nothing worth remembering long-term, return {"memories": [], "entities": [], "relations": []}.
-- Each memory content must make sense on its own without the transcript; use names instead of pronouns when possible and keep it under 600 characters.
-- importance is 0.1-1.0: 0.9+ for explicit "remember this" preferences/decisions, 0.6-0.8 for durable facts/tasks, 0.3-0.5 for minor events.
-- source_ids lists the transcript turn numbers that support the memory or relation.
-- entities are real named entities (people, organizations, places, projects, tools, topics, events) with a canonical name and type. Never use stopwords or interjections such as "Hey", "Whenever", "Want", "Sorry", "Oh", or "Wait". Reuse existing entity names when they refer to the same thing.
-- relations are typed links between entities using short snake_case predicates (for example studies_at, considering, located_in, prefers, uses, works_on, owns, attended, deadline, related_to). Never use co_occurs. Only include relations explicitly supported by the transcript, with confidence 0.0-1.0 and a supporting quote.
-- Every entity referenced by a memory or relation must appear in the entities list.
-- Never include placeholder markers like [profile] or [secret]; never speculate.
-- Return JSON only, with no prose or code fences."""
+- Extract durable knowledge worth remembering for weeks: user facts, preferences, decisions, open tasks, notable events.
+- Ignore greetings, small talk, jokes, banter, transient feelings, tool chatter, meta-discussion.
+- If nothing is worth remembering, return {"memories":[],"entities":[],"relations":[]}.
+- Memories must stand alone without the transcript; use names over pronouns; max 600 chars each.
+- importance: 0.9+ explicit "remember this" preferences/decisions; 0.6-0.8 durable facts/tasks; 0.3-0.5 minor events.
+- source_ids: transcript turn numbers supporting the memory or relation.
+- entities: real named entities with canonical name/type/aliases; reuse canonical names; no stopwords/interjections (e.g. Hey, Whenever, Want, Sorry, Oh, Wait).
+- relations: short snake_case predicates (e.g. studies_at, prefers, works_on), never co_occurs; only explicit transcript-supported links with confidence 0.0-1.0 and a quote.
+- Every entity referenced by a memory or relation must appear in entities.
+- Never include placeholders like [profile] or [secret]; never speculate."""
 
 REPAIR_SUFFIX = (
     "\n\nYour previous reply was not valid JSON ({error}). "
@@ -145,24 +125,14 @@ REPAIR_SUFFIX = (
 
 INSIGHT_SYSTEM_PROMPT = """You review pairs of related long-term memories for genuinely implied insights.
 
-Return ONLY a JSON object with this exact shape:
-{
-  "insights": [
-    {
-      "content": "one self-contained sentence",
-      "source_ids": ["mem:0000000000000000"],
-      "entity_names": ["Entity Name"],
-      "confidence": 0.0
-    }
-  ]
-}
+Return ONLY this exact JSON shape, with no prose or code fences:
+{"insights":[{"content":"one self-contained sentence","source_ids":["mem:0000000000000000"],"entity_names":["Entity Name"],"confidence":0.0}]}
 
 Rules:
-- An insight must follow from combining two memories; never restate one memory, never speculate beyond them.
-- Only include insights you are confident about (confidence 0.6-1.0); return {"insights": []} when nothing is genuinely implied.
-- source_ids lists the ids of the memories the insight comes from (only ids shown in the pairs).
-- entity_names lists real entities mentioned by the insight; no stopwords or placeholders.
-- Keep content under 600 characters; return JSON only, with no prose or code fences."""
+- Insights must follow from combining two memories; never restate one or speculate.
+- Include only confident insights (0.6-1.0); return {"insights":[]} if nothing is implied.
+- source_ids: memory ids from the pairs; entity_names: real entities in the insight (no stopwords/placeholders).
+- Content under 600 chars."""
 
 INSIGHT_REPAIR_SUFFIX = (
     "\n\nYour previous reply was not valid JSON ({error}). "

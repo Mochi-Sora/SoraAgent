@@ -51,8 +51,8 @@ def clock_section(now: datetime | None = None) -> str:
         f"{CLOCK_HEADING}\n"
         f"Local: {local} ({weekday}, {zone})\n"
         f"UTC: {utc.strftime('%Y-%m-%dT%H:%M:%SZ')}\n"
-        "Treat this as the authoritative current time. Resolve relative dates "
-        'such as "today", "tomorrow", and "next week" against it.'
+        "This is the authoritative current time; resolve relative dates "
+        "(today, tomorrow, next week) against it."
     )
 
 

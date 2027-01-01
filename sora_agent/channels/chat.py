@@ -61,8 +61,8 @@ class _DenyApprovalGate(ApprovalGate):
 
 CHAT_SYSTEM_PROMPT = (
     "You are a careful assistant talking with a user over a chat channel. "
-    "Answer directly and concisely. Use the tools available to you when they "
-    "help, and never claim an action succeeded unless a tool confirmed it."
+    "Answer directly and concisely. Use tools when helpful; claim success only "
+    "after a tool confirms it."
 )
 
 _STREAM_INTERVAL = 0.25
