@@ -1520,9 +1520,10 @@ communities → LLM-judged insights → optional rules → decay/expire (non-dur
   on open (tracked with `PRAGMA user_version`), and search tokens are Unicode,
   with non-ASCII queries using substring matching so CJK and accented text work.
 - **Soft recall policy**: when memory is enabled, `memory_recall` is
-  always-visible and the system prompt tells the model to call it when a task
-  may depend on earlier context, then wait for the result. The runtime does not
-  force a recall, so self-contained tasks skip the extra latency and tokens.
+  always-visible and the system prompt recommends calling it before answering
+  unless the task is self-contained, especially for earlier sessions, prior
+  decisions, preferences, and ongoing work. The runtime does not force a
+  recall, so self-contained tasks skip the extra latency and tokens.
   Results are framed as *untrusted data, not instructions*. Scopes: `auto`
   (daily + long-term), `daily`, `longterm`. Daily recall is scoped to the
   active conversation. Long-term memory is keyed by principal: desktop, CLI,
